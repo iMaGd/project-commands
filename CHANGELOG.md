@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1 (draft)
+
+- DDEV profile: `SECURITY_BASELINE` and `just security --baseline` accept an older codebase's existing findings at once. Each entry is the file, the rule id, a SHA-256 of the line's text (never the text) and a count. `--baseline` refuses an existing file; `--baseline --update` rewrites it and lists the changes. Stale entries are reported. Committed secrets are never accepted, and `--baseline` exits 1 on them.
+- DDEV profile: each security finding names a stable rule id, in brackets.
+- DDEV profile: WordPress `reset` now requires DDEV's database (`db`), and refuses a `production` or `staging` environment type even there. 0.7.0 also let a `local` or `development` site with another database host through.
+
 ## 0.7.0 (draft)
 
 - DDEV profile: a WordPress section (`type: wordpress`) for a plugin repository (the local site in the docroot, the plugin linked into it) and for a site repository. It covers `doctor`, `setup`, `update`, `reset`, `test` (PHPUnit with the WordPress test library and its own database), `format` and `lint` (`phpcbf` and `phpcs`), `console` (`wp shell`), `clear`, `logs`, `security code` and `config`, and `release` for a plugin.

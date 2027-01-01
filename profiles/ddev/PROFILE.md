@@ -1,6 +1,6 @@
 # DDEV profile
 
-Follows project-commands v0.7.0.
+Follows project-commands v0.7.1.
 
 Scripts for projects that run locally in [DDEV](https://ddev.readthedocs.io). The recipe names and their meanings are the ones in [SPEC.md](../../SPEC.md); only what runs underneath is filled in.
 
@@ -48,6 +48,7 @@ The scripts read the project type from `type:` in `.ddev/config.yaml`. A recipe 
 | `RELEASE_COMMAND` | Empty | Builds the release package (see Releases); it gets `RELEASE_PACKAGE` and the rest |
 | `RELEASE_DIR` | `releases` | Where release packages go |
 | `SECURITY_PATHS` | Empty | Extra folders for `just security code`; patterns work (`packages/*/src`) |
+| `SECURITY_BASELINE` | Empty | A file of accepted existing findings (see Security findings); `just security --baseline` writes it and `--baseline --update` rewrites it |
 | `SECURITY_OK_MARKERS` | Empty | Extra markers that accept a line on purpose, besides `security-ok:`, separated by commas; matched as plain text |
 | `HTTPS_AT_EDGE` | Empty | `yes` when a CDN or proxy enforces HTTPS, so `just security config` doesn't ask the app to |
 | `HOST_NODE_VERSION` | Empty | The lowest Node major version host tools need; `just doctor` checks it |
@@ -146,7 +147,7 @@ Not covered: Bedrock (`type: wp-bedrock`), and a theme repository.
 | `just doctor` | Also: the layout, WordPress core present, the plugin linked and active, the site installed and the database answering; DDEV's PHP against the plugin's `Requires PHP`, with a note that CI should cover that lowest version too; `svn` in the web container when the tests need it; the docroot listed in `.distignore` |
 | `just setup [--no-seed]` | Also: WordPress core when missing (`wp core download`); the plugin link; `wp core install` with the demo admin (`WP_ADMIN_USER`, `WP_ADMIN_PASSWORD`) when the site isn't installed yet; the plugin and `WP_PLUGINS` activated, installing those from the plugin directory when missing; `SEED_COMMAND` on the first run only, unless `--no-seed`. When the database can't be reached, the install fails and `setup` stops |
 | `just update` | Also: core and the plugin link when missing, `wp core update-db`, `wp cache flush` |
-| `just reset` | Refuses unless the site is local: its database host is DDEV's (`db`), or its environment type is `local` or `development`. Then asks; a snapshot; `wp db reset`, then the install and activation as in `setup`, and `SEED_COMMAND` when set |
+| `just reset` | Refuses unless the site's database host is DDEV's (`db`, or `db:<port>`), and also when the site sets its environment type (`WP_ENVIRONMENT_TYPE`) to `production` or `staging`. WordPress reports `production` when no type is set; that default isn't refused. Then asks; a snapshot; `wp db reset`, then the install and activation as in `setup`, and `SEED_COMMAND` when set |
 | `just test [args]` | PHPUnit with the project's own `phpunit.xml(.dist)` and the WordPress test library, as `wp scaffold plugin-tests` sets it up: the first run creates the test database (`WP_TESTS_DB`, `wordpress_test`), never the site's, and installs the library with `bin/install-wp-tests.sh`. That installer needs `svn` in the web container: `webimage_extra_packages: [subversion]` in `.ddev/config.yaml`. The profile never scaffolds and never writes a PHPUnit or phpcs file |
 | `just format` | `phpcbf` |
 | `just lint` | `phpcs`, then PHPStan when it is installed. Both use the project's ruleset (`phpcs.xml.dist` and the like), else the WordPress standard. `.ddev/`, and in a plugin repository the local site and `releases/`, are always left out |
@@ -169,12 +170,19 @@ The storage link is relative when `symfony/filesystem` is installed, and absolut
 
 ## Security findings
 
-- **Each finding is one line:** severity, file and line, what to do.
+- **Each finding is one line:** severity, rule id, file and line, what to do.
 - **High and medium findings fail `just security`.** Low ones are reported only.
 - **In `just check` the pattern scans report only:** findings from `code` and `config` are printed but never fail `check`. The dependency audit (`deps`) still does. Run `just security` to check strictly.
 - **A line accepted on purpose** carries a comment with `security-ok:` and the reason, and is skipped: `md5($id); // security-ok: cache key only`. A marker with no reason after it doesn't count. A project that already uses another marker lists it in `SECURITY_OK_MARKERS`. A marker accepts every finding on its line, whatever the reason says: keep such lines short.
 - **Order:** the findings, then `security.local` only when the checks passed, then the verdict line. `security.always` runs either way.
 - **First run on an older codebase:** expect findings in code written before the scan existed. Mark the accepted ones with a reason, and fix the rest; until then `just security` fails on them, while `just check` only reports them.
+- **Each finding names its rule,** a stable id in brackets: `high    [unserialize] app/Old.php:2  …`. Rewording the advice in a later version changes no id.
+- **A baseline accepts an older codebase's existing findings at once.** Set `SECURITY_BASELINE` (for example `security-baseline.tsv`, relative to the DDEV folder) and run `just security --baseline`. It prints what it accepted, by severity, and writes one line per file, rule and line: the file, the rule id, a SHA-256 of the line's trimmed text, and how many identical lines it accepts. The line's text itself is never written, so the committed file can't copy a secret from the code. No line numbers: moving code or editing other lines keeps a finding accepted, while editing the line, or adding one more identical line than the count, shows it again.
+- **The baseline is committed, reviewed like code, and written again only on purpose.** `--baseline` refuses when the file exists. `just security --baseline --update` rewrites it and lists each change with its count (`+1`, `-1`), so the commit's reviewer sees what was accepted. `just security` counts the accepted findings, and, when both `code` and `config` ran, the entries no longer found, so the file can shrink; neither fails the run.
+- **Committed secrets are never accepted:** a committed settings file, a key in `.env.example`, a password or key in `wp-config*.php`. `--baseline` prints them and exits 1. A project with keys in git adopts `just security` strictly only after removing and rotating them, which is its owner's work.
+- **"Nothing forces HTTPS" has a folder and no line,** so the baseline keeps it with an empty text. When the edge (a CDN or proxy) enforces HTTPS, set `HTTPS_AT_EDGE=yes` instead.
+- **Other audits keep their own baselines.** A project that runs another audit tool (from `lint.local`, say) keeps that tool's own accepted list; this baseline covers only the profile's scans.
+- **The working files** sit next to the baseline, never in the system temp folder, and are removed however the run ends.
 - **The code scan matches patterns.** It finds the common mistakes quickly; it doesn't follow data through the app the way a full analyser does.
 
 ## Adding a framework

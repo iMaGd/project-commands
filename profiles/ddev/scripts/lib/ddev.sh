@@ -47,6 +47,7 @@ load_settings
 : "${WP_ADMIN_EMAIL:=admin@example.com}"
 : "${WP_TESTS_DB:=wordpress_test}"
 : "${RELEASE_COMMAND:=}"
+: "${SECURITY_BASELINE:=}"
 : "${RELEASE_DIR:=releases}"
 
 # ---- Project -----------------------------------------------------------------------------------

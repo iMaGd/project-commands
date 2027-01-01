@@ -31,12 +31,19 @@ case "$(project_type)" in
         link_storage
         ;;
     wordpress)
-        # Only a local site: DDEV's own database, or an environment type of local or development.
-        # A site's settings could point somewhere else.
-        local_site=$(ddev wp eval 'echo DB_HOST, " ", wp_get_environment_type();' --skip-plugins --skip-themes 2>/dev/null </dev/null || true)
-        case "$local_site" in
-            "db "*|"db:3306 "*|*" local"|*" development") ;;
-            *) echo "The site isn't local: its database host and environment type are \"${local_site:-unknown}\". just reset changes DDEV's database (db) or a local or development site only. Nothing changed." >&2; exit 1 ;;
+        # Only DDEV's own database (db, or db:<port>): a site's settings could point somewhere
+        # else. A production or staging environment type refuses even there.
+        # wp eval prints no newline, so read returns 1 at the end of its input: not a failure.
+        db_host="" env_type=""
+        # Only a type the site sets itself: WordPress reports production when none is set, and
+        # DDEV sets none.
+        read -r db_host env_type < <(ddev wp eval 'echo DB_HOST, " ", defined("WP_ENVIRONMENT_TYPE") ? WP_ENVIRONMENT_TYPE : (getenv("WP_ENVIRONMENT_TYPE") ?: "-");' --skip-plugins --skip-themes 2>/dev/null </dev/null || true) || true
+        case "${db_host:-}" in
+            db|db:[0-9]*) ;;
+            *) echo "The site's database host is \"${db_host:-unknown}\", not DDEV's database (db): just reset changes the local database only. Nothing changed." >&2; exit 1 ;;
+        esac
+        case "${env_type:-}" in
+            production|staging) echo "The site's environment type is $env_type: just reset runs on a local site only. Nothing changed." >&2; exit 1 ;;
         esac
         confirm_target reset "the local WordPress database: everything in it is deleted, data entered by hand included, then installed again${SEED_COMMAND:+ with demo data}"
         run_hook reset before "$@"

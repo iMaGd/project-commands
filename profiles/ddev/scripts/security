@@ -11,6 +11,43 @@ require_project
 run_hook security before "$@"
 
 failing=0
+accepted=0
+writing_baseline=""
+updating=""
+
+# --baseline writes SECURITY_BASELINE from the current code and config findings; it refuses when
+# the file exists. --baseline --update rewrites it and shows what it added and removed.
+args=()
+for arg in "$@"; do
+    case "$arg" in
+        --baseline) writing_baseline=1 ;;
+        --update) updating=1 ;;
+        *) args+=("$arg") ;;
+    esac
+done
+set -- "${args[@]+"${args[@]}"}"
+[ -z "$updating" ] || [ -n "$writing_baseline" ] || { echo "--update goes with --baseline: just security --baseline --update." >&2; exit 1; }
+
+# Working files sit next to the baseline, never in the system temp folder, and go when the
+# recipe ends, however it ends.
+baseline_seen="" baseline_new=""
+if [ -n "$SECURITY_BASELINE" ]; then
+    baseline_seen="$SECURITY_BASELINE.seen.$$"
+    baseline_new="$SECURITY_BASELINE.new.$$"
+    remove_baseline_work() { rm -f "$baseline_seen" "$baseline_new" "$baseline_new.sorted"; }
+    RECIPE_CLEANUP=remove_baseline_work
+    : > "$baseline_seen"
+fi
+if [ -n "$writing_baseline" ]; then
+    [ -n "$SECURITY_BASELINE" ] || { echo "Set SECURITY_BASELINE in scripts/profile.env to the file to write, for example security-baseline.tsv." >&2; exit 1; }
+    [ "$#" -eq 0 ] || { echo "just security --baseline takes no parts: it covers code and config." >&2; exit 1; }
+    if [ -f "$SECURITY_BASELINE" ] && [ -z "$updating" ]; then
+        echo "$SECURITY_BASELINE exists: just security --baseline --update rewrites it and shows what changes. Nothing changed." >&2
+        exit 1
+    fi
+    : > "$baseline_new"
+fi
+secrets_found=0
 
 # Leave out lines marked as accepted on purpose: security-ok: or a marker in SECURITY_OK_MARKERS
 # (separated by commas), followed by a reason. A marker with nothing after it doesn't count.
@@ -26,33 +63,71 @@ accepted_out() {
     grep -vE "($pattern)[[:space:]]*[^[:space:]]" || true
 }
 
-# finding <severity> <file:line> <what to do>. With SECURITY_REPORT_ONLY=1 (set by just check),
-# the pattern findings are printed but never fail the run; the dependency audit still does.
+# finding <severity> <rule> <file:line> <what to do> [secret]. The rule is a stable id, printed
+# with the finding and kept in the baseline. With SECURITY_REPORT_ONLY=1 (set by just check), the
+# pattern findings are printed but never fail the run; the dependency audit still does.
+# A committed secret ("secret") is never accepted by the baseline: it is a leak to fix.
 finding() {
-    printf '%-7s %s  %s\n' "$1" "$2" "$3"
+    local severity="$1" rule="$2" where="$3" advice="$4" key seen allowed
+    if [ "${5:-}" = "secret" ]; then
+        secrets_found=$((secrets_found + 1))
+    elif [ -n "$baseline_seen" ]; then
+        key=$(finding_key "$where" "$rule")
+        if [ -n "$writing_baseline" ]; then
+            printf '%s\t%s\n' "$key" "$severity" >> "$baseline_new"
+            return 0
+        fi
+        if [ -f "$SECURITY_BASELINE" ]; then
+            printf '%s\n' "$key" >> "$baseline_seen"
+            seen=$(grep -cxF -- "$key" "$baseline_seen" || true)
+            allowed=$(awk -F'\t' -v k="$key" '$1 "\t" $2 "\t" $3 == k { print $4; exit }' "$SECURITY_BASELINE")
+            if [ "$seen" -le "${allowed:-0}" ]; then
+                accepted=$((accepted + 1))
+                return 0
+            fi
+        fi
+    fi
+    printf '%-7s [%s] %s  %s\n' "$severity" "$rule" "$where" "$advice"
+    [ -n "$writing_baseline" ] && return 0
     [ "${SECURITY_REPORT_ONLY:-}" = "1" ] && return 0
-    case "$1" in high|medium) failing=$((failing + 1)) ;; esac
+    case "$severity" in high|medium) failing=$((failing + 1)) ;; esac
 }
 
-# scan <severity> <what to do> <extended regex> <path…>: one finding per matching line.
+# The baseline's key: the file, the rule and a SHA-256 of the line's text with the spaces around
+# it trimmed, separated by tabs. Never the text itself, so the committed file can't copy a secret
+# written in code. No line number, so edits elsewhere in the file leave it valid.
+finding_key() {
+    local file="${1%%:*}" line="" text=""
+    [ "$file" != "$1" ] && line="${1#*:}"
+    if [ -n "$line" ] && [ -f "$file" ]; then
+        text=$(sed -n "${line}p" "$file" | sed -E 's/^[[:space:]]+|[[:space:]]+$//g')
+    fi
+    printf '%s\t%s\t%s' "$file" "$2" "$(printf '%s' "$text" | sha256)"
+}
+
+sha256() {
+    if command -v sha256sum >/dev/null; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi
+}
+
+# scan <severity> <rule> <what to do> <extended regex> <path…>: one finding per matching line.
 scan() {
-    local severity="$1" advice="$2" pattern="$3"
-    shift 3
+    local severity="$1" rule="$2" advice="$3" pattern="$4"
+    shift 4
     local paths=()
     for p in "$@"; do [ -e "$p" ] && paths+=("$p"); done
     [ "${#paths[@]}" -eq 0 ] && return 0
     # No match is the normal case: grep's exit status must not end the scan (pipefail, set -e).
     { grep -rnE --include='*.php' "$pattern" "${paths[@]}" 2>/dev/null || true; } | accepted_out |
         while IFS=: read -r file line _; do
-            printf '%s\t%s:%s\t%s\n' "$severity" "$file" "$line" "$advice"
+            printf '%s\t%s\t%s:%s\t%s\n' "$severity" "$rule" "$file" "$line" "$advice"
         done
     return 0
 }
 
 # Print scan results as findings, in this shell so they count.
 report() {
-    while IFS=$'\t' read -r severity where advice; do
-        [ -n "$severity" ] && finding "$severity" "$where" "$advice"
+    while IFS=$'\t' read -r severity rule where advice; do
+        [ -n "$severity" ] && finding "$severity" "$rule" "$where" "$advice"
     done
 }
 
@@ -66,24 +141,24 @@ code_laravel() {
     # SECURITY_PATHS may hold patterns (packages/*/src): left unquoted so the shell expands them.
     for extra in $SECURITY_PATHS; do src+=("$extra"); done
     report < <(
-        scan high "Raw SQL built from a variable: pass values as bindings." \
+        scan high sql-raw "Raw SQL built from a variable: pass values as bindings." \
             '(Raw|DB::(statement|select|insert|update|delete|unprepared))\(\s*("[^"]*\$|[^,)]*\.\s*\$)' "${src[@]}"
-        scan high "A shell command or eval with a variable: avoid it, or escape every argument." \
+        scan high shell-exec "A shell command or eval with a variable: avoid it, or escape every argument." \
             '(^|[^A-Za-z_>:])(eval|exec|shell_exec|system|passthru|proc_open|popen)\([^)]*\$' "${src[@]}"
-        scan high "unserialize on data that may come from outside: use JSON." \
+        scan high unserialize "unserialize on data that may come from outside: use JSON." \
             'unserialize\(' "${src[@]}"
-        scan medium "Mass assignment from all input: pass \$request->validated() instead." \
+        scan medium mass-assignment "Mass assignment from all input: pass \$request->validated() instead." \
             '(fill|create|update|forceFill|forceCreate|firstOrCreate|updateOrCreate)\([^)]*(\$request->all\(\)|request\(\)->all\(\))' "${src[@]}"
-        scan medium "Mass-assignment protection turned off: list \$fillable instead." \
+        scan medium unguarded "Mass-assignment protection turned off: list \$fillable instead." \
             '(::unguard\(|\$guarded\s*=\s*\[\s*\])' "${src[@]}"
-        scan low "A weak hash: Hash::make for passwords, hash('sha256', …) otherwise." \
+        scan low weak-hash "A weak hash: Hash::make for passwords, hash('sha256', …) otherwise." \
             '(^|[^A-Za-z_>:])(md5|sha1)\(' "${src[@]}"
     )
     # Blade: unescaped output of a variable.
     if [ -d resources/views ]; then
         report < <({ grep -rnE --include='*.blade.php' '\{!!.*\$' resources/views 2>/dev/null || true; } | accepted_out |
             while IFS=: read -r file line _; do
-                printf 'medium\t%s:%s\t%s\n' "$file" "$line" "Unescaped output: use {{ }} unless the value is trusted HTML."
+                printf 'medium\tblade-unescaped\t%s:%s\t%s\n' "$file" "$line" "Unescaped output: use {{ }} unless the value is trusted HTML."
             done)
     fi
 }
@@ -93,27 +168,27 @@ config_laravel() {
 
     # Settings files committed to git, other than the example.
     while read -r f; do
-        [ -n "$f" ] && finding high "$f" "A settings file is committed: remove it from git and rotate its keys."
+        [ -n "$f" ] && finding high env-committed "$f" "A settings file is committed: remove it from git and rotate its keys." secret
     done < <(git ls-files 2>/dev/null | grep -E '(^|/)\.env(\..+)?$' | grep -vE '\.env\.example$' || true)
 
     line=$(grep -nE '^APP_KEY=.+' .env.example 2>/dev/null | cut -d: -f1 || true)
-    [ -n "$line" ] && finding high ".env.example:$line" "A key in .env.example: leave APP_KEY empty."
+    [ -n "$line" ] && finding high app-key-example ".env.example:$line" "A key in .env.example: leave APP_KEY empty." secret
 
     line=$(grep -nE "env\('APP_DEBUG',\s*true\)" config/app.php 2>/dev/null | accepted_out | cut -d: -f1 || true)
-    [ -n "$line" ] && finding high "config/app.php:$line" "Debug defaults to on: make the default false."
+    [ -n "$line" ] && finding high debug-default "config/app.php:$line" "Debug defaults to on: make the default false."
 
     line=$(grep -nE "'http_only'\s*=>\s*(false|env\([^,]+,\s*false\))" config/session.php 2>/dev/null | accepted_out | cut -d: -f1 || true)
-    [ -n "$line" ] && finding medium "config/session.php:$line" "Session cookie readable by scripts: set http_only to true."
+    [ -n "$line" ] && finding medium session-http-only "config/session.php:$line" "Session cookie readable by scripts: set http_only to true."
 
     line=$(grep -nE "'secure'\s*=>\s*false" config/session.php 2>/dev/null | accepted_out | cut -d: -f1 || true)
-    [ -n "$line" ] && finding medium "config/session.php:$line" "Session cookie sent without HTTPS: use env('SESSION_SECURE_COOKIE')."
+    [ -n "$line" ] && finding medium session-insecure "config/session.php:$line" "Session cookie sent without HTTPS: use env('SESSION_SECURE_COOKIE')."
 
     line=$(grep -nE "'same_site'\s*=>\s*'none'" config/session.php 2>/dev/null | accepted_out | cut -d: -f1 || true)
-    [ -n "$line" ] && finding medium "config/session.php:$line" "Session cookie sent on cross-site requests: use lax or strict."
+    [ -n "$line" ] && finding medium session-same-site "config/session.php:$line" "Session cookie sent on cross-site requests: use lax or strict."
 
     # HTTPS_AT_EDGE=yes: a CDN or proxy in front of the app enforces HTTPS, so the app needn't.
     if [ "$HTTPS_AT_EDGE" != "yes" ] && ! grep -rqE 'forceHttps\(|forceScheme\(.https.\)' app bootstrap 2>/dev/null; then
-        finding low "app/Providers" "Nothing forces HTTPS: call URL::forceHttps() for production."
+        finding low https-not-forced "app/Providers" "Nothing forces HTTPS: call URL::forceHttps() for production."
     fi
     return 0
 }
@@ -142,7 +217,7 @@ wp_sql_scan() {
     { grep -rnE --include='*.php' '\$wpdb->(query|get_results|get_row|get_var|get_col)\(' "$@" 2>/dev/null || true; } |
         { grep -v -- '->prepare(' || true; } | accepted_out |
         awk -F: '{ rest = $0; sub(/^[^:]*:[^:]*:/, "", rest); sub(/^[^(]*\(/, "", rest); gsub(/\$wpdb/, "", rest);
-                   if (rest ~ /\$/) printf "high\t%s:%s\tA query built from a variable: use $wpdb->prepare().\n", $1, $2 }'
+                   if (rest ~ /\$/) printf "high\twpdb-unprepared\t%s:%s\tA query built from a variable: use $wpdb->prepare().\n", $1, $2 }'
 }
 
 code_wordpress() {
@@ -151,23 +226,23 @@ code_wordpress() {
     [ "${#src[@]}" -gt 0 ] || return 0
     report < <(
         wp_sql_scan "${src[@]}"
-        scan high "A shell command or eval with a variable: avoid it, or escape every argument." \
+        scan high shell-exec "A shell command or eval with a variable: avoid it, or escape every argument." \
             '(^|[^A-Za-z_>:])(eval|exec|shell_exec|system|passthru|proc_open|popen)\([^)]*\$' "${src[@]}"
-        scan high "unserialize on data that may come from outside: use JSON." \
+        scan high unserialize "unserialize on data that may come from outside: use JSON." \
             '(^|[^A-Za-z_])unserialize\(' "${src[@]}"
-        scan high "Request data printed as is: escape it (esc_html, esc_attr, esc_url)." \
+        scan high request-echo "Request data printed as is: escape it (esc_html, esc_attr, esc_url)." \
             '(echo|print)[^;]*\$_(GET|POST|REQUEST|COOKIE|SERVER)\[' "${src[@]}"
         # Request data stored without a sanitize_ or absint wrapper on the same line.
         { grep -rnE --include='*.php' '(update_option|add_option|update_(post|user|term)_meta|->(insert|update|replace))\([^;]*\$_(GET|POST|REQUEST)\[' "${src[@]}" 2>/dev/null || true; } |
             { grep -vE 'sanitize_|absint\(|intval\(|wp_kses' || true; } | accepted_out |
             while IFS=: read -r file line _; do
-                printf 'medium\t%s:%s\t%s\n' "$file" "$line" "Request data stored as is: sanitize it first (sanitize_text_field, absint)."
+                printf 'medium\trequest-stored\t%s:%s\t%s\n' "$file" "$line" "Request data stored as is: sanitize it first (sanitize_text_field, absint)."
             done
-        scan medium "extract() makes variables from data: read the keys you need." \
+        scan medium extract "extract() makes variables from data: read the keys you need." \
             '(^|[^A-Za-z_>:])extract\(' "${src[@]}"
-        scan medium "TLS verification turned off: keep sslverify on." \
+        scan medium sslverify-off "TLS verification turned off: keep sslverify on." \
             "[\"']sslverify[\"']\\s*=>\\s*false" "${src[@]}"
-        scan low "A weak hash: wp_hash_password for passwords, hash('sha256', …) otherwise." \
+        scan low weak-hash "A weak hash: wp_hash_password for passwords, hash('sha256', …) otherwise." \
             '(^|[^A-Za-z_>:])(md5|sha1)\(' "${src[@]}"
     )
 }
@@ -189,12 +264,12 @@ config_wordpress() {
     for f in $configs; do
         line=$(grep -nE "define\(\s*['\"](DB_PASSWORD|AUTH_KEY|SECURE_AUTH_KEY|LOGGED_IN_KEY|NONCE_KEY)['\"]\s*,\s*['\"][^'\"]+['\"]" "$f" |
             grep -v 'put your unique phrase here' | accepted_out | head -n 1 | cut -d: -f1 || true)
-        [ -n "$line" ] && finding high "$f:$line" "A password or key committed in the settings: read it from the environment, and rotate it."
+        [ -n "$line" ] && finding high wp-config-secret "$f:$line" "A password or key committed in the settings: read it from the environment, and rotate it." secret
         line=$(grep -nE "define\(\s*['\"]WP_DEBUG['\"]\s*,\s*true" "$f" | accepted_out | head -n 1 | cut -d: -f1 || true)
-        [ -n "$line" ] && finding high "$f:$line" "Debug turned on in committed settings: turn it on only in local settings."
+        [ -n "$line" ] && finding high wp-debug "$f:$line" "Debug turned on in committed settings: turn it on only in local settings."
     done
     if [ -n "$configs" ] && ! grep -qE "DISALLOW_FILE_EDIT['\"]\s*,\s*true" $configs; then
-        finding medium "$(echo $configs | cut -d' ' -f1)" "The dashboard's file editor is on: define DISALLOW_FILE_EDIT as true."
+        finding medium file-edit "$(echo $configs | cut -d' ' -f1)" "The dashboard's file editor is on: define DISALLOW_FILE_EDIT as true."
     fi
     return 0
 }
@@ -217,6 +292,31 @@ run() {
     esac
 }
 
+if [ -n "$writing_baseline" ]; then
+    run code
+    run config
+    # One entry per file, rule and line hash, with how many identical lines it accepts.
+    cut -f1-3 "$baseline_new" | sort | uniq -c | awk '{ n = $1; sub(/^ *[0-9]+ /, ""); print $0 "\t" n }' > "$baseline_new.sorted"
+    summary=$(awk -F'\t' '{ n[$4]++ } END { out = ""; split("high medium low", order, " ");
+        for (i = 1; i <= 3; i++) if (n[order[i]]) out = out (out ? ", " : "") n[order[i]] " " order[i]; print (out ? out : "nothing") }' "$baseline_new")
+    if [ -n "$updating" ]; then
+        # What changes, entry by entry, with the counts: +n accepted, -n no longer accepted.
+        changes=$(awk -F'\t' 'NR == FNR { old[$1 "\t" $2 "\t" $3] = $4; next }
+            { k = $1 "\t" $2 "\t" $3; d = $4 - old[k]; if (d) printf "  %+d  %s  [%s]  %.12s\n", d, $1, $2, $3; delete old[k] }
+            END { for (k in old) { split(k, f, "\t"); printf "  -%d  %s  [%s]  %.12s\n", old[k], f[1], f[2], f[3] } }' \
+            <(grep -v '^#' "$SECURITY_BASELINE" || true) "$baseline_new.sorted")
+        if [ -z "$changes" ]; then echo "$SECURITY_BASELINE is up to date."; else echo "Changes:"; printf '%s\n' "$changes"; fi
+    fi
+    mv "$baseline_new.sorted" "$SECURITY_BASELINE"
+    echo "Accepted: $summary."
+    echo "Wrote $(grep -c . "$SECURITY_BASELINE" || true) entries to $SECURITY_BASELINE. Review it like code and commit it; new findings still show."
+    if [ "$secrets_found" -gt 0 ]; then
+        echo "$secrets_found committed secrets found above: they can't be accepted. Remove them from git and rotate them." >&2
+        exit 1
+    fi
+    exit 0
+fi
+
 if [ "$#" -eq 0 ]; then
     run deps
     if [ "$(project_type)" = "laravel" ] || [ "$(project_type)" = "wordpress" ]; then
@@ -228,6 +328,15 @@ if [ "$#" -eq 0 ]; then
     fi
 else
     for part in "$@"; do run "$part"; done
+fi
+
+if [ "$accepted" -gt 0 ]; then
+    echo "$accepted findings accepted in $SECURITY_BASELINE."
+fi
+# Entries no longer found, once code and config both ran: the file can shrink. Never a failure.
+if [ -n "$SECURITY_BASELINE" ] && [ -f "$SECURITY_BASELINE" ] && { [ "$#" -eq 0 ] || { [[ " $* " == *" code "* ]] && [[ " $* " == *" config "* ]]; }; }; then
+    stale=$(awk -F'\t' 'NR == FNR { seen[$0]++; next } /^#/ { next } { k = $1 "\t" $2 "\t" $3; if (seen[k] < $4) n++ } END { print n + 0 }' "$baseline_seen" "$SECURITY_BASELINE")
+    [ "$stale" -eq 0 ] || echo "Baseline entries no longer found: $stale. just security --baseline --update drops them."
 fi
 
 # security.local runs only when the checks passed; security.always runs either way.
