@@ -1,18 +1,36 @@
 #!/usr/bin/env bash
 # just security [code|secrets|deps|config], DDEV profile. Reports only; never changes a file.
 # Covered: deps for any project; code and config for Laravel. secrets needs the project's own scanner.
-# A line accepted on purpose carries a comment with "security-ok:" and the reason; it is skipped.
+# A line accepted on purpose carries a comment with "security-ok:" (or a marker listed in
+# SECURITY_OK_MARKERS) followed by the reason; it is skipped. SECURITY_PATHS adds folders to the code scan.
 # High and medium findings fail the run, so just check stops on them; low ones are reported only.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
+run_hook security before "$@"
 
 failing=0
 
-# finding <severity> <file:line> <what to do>
+# Leave out lines marked as accepted on purpose: security-ok: or a marker in SECURITY_OK_MARKERS
+# (separated by commas), followed by a reason. A marker with nothing after it doesn't count.
+accepted_out() {
+    local marker pattern="security-ok:" markers
+    IFS=',' read -r -a markers <<< "$SECURITY_OK_MARKERS"
+    for marker in "${markers[@]+"${markers[@]}"}"; do
+        marker=$(printf '%s' "$marker" | sed -E 's/^[[:space:]]+|[[:space:]]+$//g')
+        [ -n "$marker" ] || continue
+        # Match the marker as plain text, not as a pattern.
+        pattern="$pattern|$(printf '%s' "$marker" | sed -E 's/[][\.*^$+?(){}|/]/\\&/g')"
+    done
+    grep -vE "($pattern)[[:space:]]*[^[:space:]]" || true
+}
+
+# finding <severity> <file:line> <what to do>. With SECURITY_REPORT_ONLY=1 (set by just check),
+# the pattern findings are printed but never fail the run; the dependency audit still does.
 finding() {
     printf '%-7s %s  %s\n' "$1" "$2" "$3"
+    [ "${SECURITY_REPORT_ONLY:-}" = "1" ] && return 0
     case "$1" in high|medium) failing=$((failing + 1)) ;; esac
 }
 
@@ -23,10 +41,12 @@ scan() {
     local paths=()
     for p in "$@"; do [ -e "$p" ] && paths+=("$p"); done
     [ "${#paths[@]}" -eq 0 ] && return 0
-    grep -rnE --include='*.php' "$pattern" "${paths[@]}" 2>/dev/null | grep -v 'security-ok:' |
+    # No match is the normal case: grep's exit status must not end the scan (pipefail, set -e).
+    { grep -rnE --include='*.php' "$pattern" "${paths[@]}" 2>/dev/null || true; } | accepted_out |
         while IFS=: read -r file line _; do
             printf '%s\t%s:%s\t%s\n' "$severity" "$file" "$line" "$advice"
         done
+    return 0
 }
 
 # Print scan results as findings, in this shell so they count.
@@ -42,7 +62,9 @@ deps() {
 }
 
 code_laravel() {
-    local src=(app routes config database bootstrap)
+    local src=(app routes config database bootstrap) extra
+    # SECURITY_PATHS may hold patterns (packages/*/src): left unquoted so the shell expands them.
+    for extra in $SECURITY_PATHS; do src+=("$extra"); done
     report < <(
         scan high "Raw SQL built from a variable: pass values as bindings." \
             '(Raw|DB::(statement|select|insert|update|delete|unprepared))\(\s*("[^"]*\$|[^,)]*\.\s*\$)' "${src[@]}"
@@ -59,7 +81,7 @@ code_laravel() {
     )
     # Blade: unescaped output of a variable.
     if [ -d resources/views ]; then
-        report < <(grep -rnE --include='*.blade.php' '\{!!.*\$' resources/views 2>/dev/null | grep -v 'security-ok:' |
+        report < <({ grep -rnE --include='*.blade.php' '\{!!.*\$' resources/views 2>/dev/null || true; } | accepted_out |
             while IFS=: read -r file line _; do
                 printf 'medium\t%s:%s\t%s\n' "$file" "$line" "Unescaped output: use {{ }} unless the value is trusted HTML."
             done)
@@ -77,19 +99,20 @@ config_laravel() {
     line=$(grep -nE '^APP_KEY=.+' .env.example 2>/dev/null | cut -d: -f1 || true)
     [ -n "$line" ] && finding high ".env.example:$line" "A key in .env.example: leave APP_KEY empty."
 
-    line=$(grep -nE "env\('APP_DEBUG',\s*true\)" config/app.php 2>/dev/null | grep -v 'security-ok:' | cut -d: -f1 || true)
+    line=$(grep -nE "env\('APP_DEBUG',\s*true\)" config/app.php 2>/dev/null | accepted_out | cut -d: -f1 || true)
     [ -n "$line" ] && finding high "config/app.php:$line" "Debug defaults to on: make the default false."
 
-    line=$(grep -nE "'http_only'\s*=>\s*(false|env\([^,]+,\s*false\))" config/session.php 2>/dev/null | grep -v 'security-ok:' | cut -d: -f1 || true)
+    line=$(grep -nE "'http_only'\s*=>\s*(false|env\([^,]+,\s*false\))" config/session.php 2>/dev/null | accepted_out | cut -d: -f1 || true)
     [ -n "$line" ] && finding medium "config/session.php:$line" "Session cookie readable by scripts: set http_only to true."
 
-    line=$(grep -nE "'secure'\s*=>\s*false" config/session.php 2>/dev/null | grep -v 'security-ok:' | cut -d: -f1 || true)
+    line=$(grep -nE "'secure'\s*=>\s*false" config/session.php 2>/dev/null | accepted_out | cut -d: -f1 || true)
     [ -n "$line" ] && finding medium "config/session.php:$line" "Session cookie sent without HTTPS: use env('SESSION_SECURE_COOKIE')."
 
-    line=$(grep -nE "'same_site'\s*=>\s*'none'" config/session.php 2>/dev/null | grep -v 'security-ok:' | cut -d: -f1 || true)
+    line=$(grep -nE "'same_site'\s*=>\s*'none'" config/session.php 2>/dev/null | accepted_out | cut -d: -f1 || true)
     [ -n "$line" ] && finding medium "config/session.php:$line" "Session cookie sent on cross-site requests: use lax or strict."
 
-    if ! grep -rqE 'forceHttps\(|forceScheme\(.https.\)' app bootstrap 2>/dev/null; then
+    # HTTPS_AT_EDGE=yes: a CDN or proxy in front of the app enforces HTTPS, so the app needn't.
+    if [ "$HTTPS_AT_EDGE" != "yes" ] && ! grep -rqE 'forceHttps\(|forceScheme\(.https.\)' app bootstrap 2>/dev/null; then
         finding low "app/Providers" "Nothing forces HTTPS: call URL::forceHttps() for production."
     fi
     return 0
@@ -126,8 +149,14 @@ else
     for part in "$@"; do run "$part"; done
 fi
 
+# security.local runs only when the checks passed; security.always runs either way.
 if [ "$failing" -gt 0 ]; then
     echo "$failing to fix." >&2
     exit 1
 fi
-echo "No high or medium findings."
+run_hook security after "$@"
+if [ "${SECURITY_REPORT_ONLY:-}" = "1" ]; then
+    echo "Pattern findings above are reported only here; just security fails on high and medium ones."
+else
+    echo "No high or medium findings."
+fi

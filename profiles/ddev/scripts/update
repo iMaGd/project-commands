@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # just update, DDEV profile: locked dependencies and pending database changes. Never runs git.
-# Runs scripts/update.local when the project has one, then restarts the DDEV daemons so workers
-# load the new code. With Mutagen, files are synced first and again before the restart.
+# Runs scripts/update.before before installing anything and scripts/update.local after, then
+# restarts the DDEV daemons so workers load the new code. With Mutagen, files are synced first
+# and again before the restart.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
 
 ensure_started
-mutagen_sync
 ensure_ssh
+run_hook update before "$@"
+mutagen_sync
 if [ -f composer.json ]; then ddev composer install --no-interaction; fi
 if has_front; then run_front install; fi
 
@@ -17,10 +19,11 @@ case "$(project_type)" in
     laravel)
         ddev artisan migrate --no-interaction
         ddev artisan optimize:clear
+        publish_package_assets
         ;;
 esac
 
-run_hook update
+run_hook update after "$@"
 
 # Long-running workers (Horizon, the scheduler) keep the old code until they restart.
 mutagen_sync

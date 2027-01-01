@@ -1,31 +1,45 @@
 #!/usr/bin/env bash
-# just setup, DDEV profile. Safe to run again: it never overwrites settings, keys or data.
-# Ends with scripts/setup.local when the project has one.
+# just setup [--no-seed], DDEV profile. Safe to run again: it never overwrites settings, keys or
+# data. Runs scripts/setup.before before installing anything and scripts/setup.local last.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
 
+seed=1
+for arg in "$@"; do
+    case "$arg" in
+        --no-seed) seed="" ;;
+        *) echo "Unknown option \"$arg\": use just setup or just setup --no-seed." >&2; exit 1 ;;
+    esac
+done
+
 ensure_started
+# The settings template is copied first, so a setup.before hook that sets values (ddev dotenv set)
+# adds to it instead of leaving a partial .env.
+if [ "$(project_type)" = "laravel" ] && [ ! -f .env ] && [ -f "$ENV_TEMPLATE" ]; then
+    cp "$ENV_TEMPLATE" .env
+fi
 ensure_ssh
+run_hook setup before "$@"
+mutagen_sync
 if [ -f composer.json ]; then ddev composer install --no-interaction; fi
 if has_front; then run_front install; fi
 
 case "$(project_type)" in
     laravel)
-        if [ ! -f .env ]; then
-            [ -f "$ENV_TEMPLATE" ] || { echo "No $ENV_TEMPLATE to copy to .env: add it, or set ENV_TEMPLATE in scripts/profile.env." >&2; exit 1; }
-            cp "$ENV_TEMPLATE" .env
-        fi
+        [ -f .env ] || { echo "No $ENV_TEMPLATE to copy to .env: add it (a setup.before hook can fetch it), or set ENV_TEMPLATE in scripts/profile.env." >&2; exit 1; }
         grep -q '^APP_KEY=.' .env || ddev artisan key:generate
-        # Seed only on the first run, when the database has no migrations yet.
-        if ddev artisan migrate:status >/dev/null 2>&1; then
-            ddev artisan migrate --no-interaction
-        else
-            ddev artisan migrate --seed --no-interaction
-        fi
+        # Seed only on the first run: when the migrations table doesn't exist. A database that
+        # can't be reached stops setup, so an outage is never taken for a first run.
+        first=$(migrations_table_exists) || { echo "Can't reach the database to check for a first run: see ddev artisan db:show. Nothing seeded." >&2; exit 1; }
+        [ "$first" = "no" ] && first=1 || first=""
+        ddev artisan migrate --no-interaction
+        if [ -n "$first" ] && [ -n "$seed" ]; then seed_database; fi
         link_storage
+        publish_package_assets
         ;;
 esac
 
-run_hook setup
+run_hook setup after "$@"
+mutagen_sync

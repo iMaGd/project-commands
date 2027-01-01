@@ -1,11 +1,22 @@
 #!/usr/bin/env bash
-# just test [args], DDEV profile.
+# just test [args], DDEV profile: the tests, run the way CI runs them. TEST_COMMAND in
+# scripts/profile.env replaces the default (another database, a DDEV test command); it gets the
+# arguments. Runs scripts/test.before first and scripts/test.local last.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
 
-case "$(project_type)" in
-    laravel) ddev artisan test "$@" ;;
-    *) not_covered test ;;
-esac
+run_hook test before "$@"
+# After the hooks (test.local, test.always) put things back, the container must see them.
+RECIPE_SYNC_AT_END=1
+mutagen_sync
+if [ -n "$TEST_COMMAND" ]; then
+    bash -c "$TEST_COMMAND \"\$@\"" test "$@"
+else
+    case "$(project_type)" in
+        laravel) ddev artisan test "$@" ;;
+        *) not_covered test ;;
+    esac
+fi
+run_hook test after "$@"

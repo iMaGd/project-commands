@@ -1,12 +1,20 @@
 #!/usr/bin/env bash
-# just build [front], DDEV profile. Both build the front-end assets: the back end has no build step.
+# just build [front], DDEV profile: the front-end assets for production, built locally. The back
+# end has no build step, and this is never the deploy package (that's just deploy build).
+# Runs scripts/build.before first and scripts/build.local last.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
 
 case "${1:-}" in
-    ""|front) has_front || { echo "No package.json with a lock file: nothing to build." >&2; exit 1; }
-              run_front run build ;;
+    ""|front) ;;
     *) echo "Unknown part \"$1\": use just build or just build front." >&2; exit 1 ;;
 esac
+has_front || { echo "No package.json with a lock file: nothing to build." >&2; exit 1; }
+run_hook build before "$@"
+# Bring the built files back to the host, after the hooks, before anything packages them.
+RECIPE_SYNC_AT_END=1
+mutagen_sync
+run_front run build
+run_hook build after "$@"

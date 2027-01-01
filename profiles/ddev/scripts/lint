@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
+run_hook lint before "$@"
 
 case "$(project_type)" in
     laravel)
@@ -12,3 +13,5 @@ case "$(project_type)" in
         ;;
     *) not_covered lint ;;
 esac
+
+run_hook lint after "$@"

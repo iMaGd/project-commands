@@ -4,6 +4,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
+enter_ddev_root
 
 problems=0
 ok()   { echo "ok    $1"; }
@@ -32,6 +33,12 @@ if is_running; then
     running=1
     stopped=$(services_not_running | tr '\n' ' ')
     [ -z "$stopped" ] && ok "every DDEV service is running" || fail "DDEV services not running: $stopped(see ddev describe)"
+    sync=$(ddev describe -j 2>/dev/null | grep -o '"mutagen_status":"[a-z]*"' | head -n 1 | cut -d'"' -f4)
+    [ -z "$sync" ] || [ "$sync" = "ok" ] || note "Mutagen sync status is $sync: see ddev mutagen status"
+    # Services .env points at (DB_HOST=db, REDIS_HOST=redis) that the project doesn't have.
+    for host in $(env_service_hosts); do
+        has_service "$host" || note ".env names a $host host, but the project has no $host service"
+    done
 else
     fail "the project isn't running, so the service and app checks were skipped: run just start"
 fi
@@ -46,8 +53,20 @@ fi
 # ---- Dependencies
 if needs_ssh; then
     if [ -n "$running" ]; then
-        ddev exec ssh-add -l >/dev/null 2>&1 && ok "SSH keys loaded for Composer's private packages" \
-            || fail "Composer needs SSH keys and none is loaded: run ddev auth ssh"
+        if ddev exec ssh-add -l >/dev/null 2>&1; then
+            ok "SSH keys loaded for Composer's private packages"
+            # A loaded key can still be the wrong one: try each private repository.
+            # BatchMode and StrictHostKeyChecking=yes: never prompt, never write known_hosts.
+            for url in $(ssh_repositories); do
+                out=$(ddev exec "GIT_SSH_COMMAND='ssh -o BatchMode=yes -o StrictHostKeyChecking=yes' timeout 20 git ls-remote --exit-code -h '$url'" 2>&1 </dev/null) && ok "can reach $url" && continue
+                case "$out" in
+                    *"Host key verification failed"*) note "the host key for $url isn't known in the container yet: Composer will ask to accept it on the first install" ;;
+                    *) fail "can't reach $url with the loaded keys: check ddev auth ssh and your access" ;;
+                esac
+            done
+        else
+            fail "Composer needs SSH keys and none is loaded: run ddev auth ssh"
+        fi
     fi
 fi
 if [ -f composer.local.json ]; then
@@ -59,6 +78,18 @@ if [ -f package.json ]; then
     [ "$(lock_count)" -gt 1 ] && note "several lock files (package-lock.json, pnpm-lock.yaml, yarn.lock): the scripts use $(front_manager); remove the others or set packageManager in package.json"
     if grep -q '"dev"[[:space:]]*:' package.json && ! grep -hsqE '^[[:space:]]*web_extra_exposed_ports:' .ddev/config*.yaml; then
         note "no web_extra_exposed_ports in .ddev/: the browser can't reach the front-end dev server"
+    fi
+fi
+
+# ---- Host tools
+for tool in $HOST_TOOLS; do
+    command -v "$tool" >/dev/null && ok "host tool $tool is installed" || fail "host tool $tool isn't installed: the project's hooks need it"
+done
+if [ -n "$HOST_NODE_VERSION" ]; then
+    have=$(node --version 2>/dev/null | sed 's/^v//; s/\..*//')
+    if [ -z "$have" ]; then fail "Node isn't installed on the host; host tools need $HOST_NODE_VERSION or later"
+    elif [ "$have" -ge "$HOST_NODE_VERSION" ]; then ok "host Node $have (needs $HOST_NODE_VERSION or later)"
+    else fail "host Node is $have; host tools need $HOST_NODE_VERSION or later"
     fi
 fi
 

@@ -4,7 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
-source scripts/lib/confirm.sh
+source "$SCRIPTS_DIR/lib/confirm.sh"
+run_hook db before "$@"
 
 case "${1:-}" in
     migrate)
@@ -21,3 +22,5 @@ case "${1:-}" in
         ddev import-db --file="$file" ;;
     *) echo "Use just db migrate, just db seed or just db import <file>." >&2; exit 1 ;;
 esac
+
+run_hook db after "$@"

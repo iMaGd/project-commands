@@ -1,6 +1,6 @@
 # Project commands
 
-Version 0.5.1 (draft)
+Version 0.6.0 (draft)
 
 Every project names its [`just`](https://just.systems) recipes the same way, whatever runs underneath, so anyone moving between projects types the same words.
 
@@ -68,8 +68,8 @@ Every project has these names, with no group. They act on the local machine only
 | `just test [args]` | The tests, run the way CI runs them | Differ from CI |
 | `just format` | Format the code | Only report |
 | `just lint` | Report style and static-analysis problems | Change files |
-| `just check` | Every check CI runs before a deploy, in the same order | Skip a check CI runs |
-| `just build` | Build everything for production locally. `just build front` builds the front-end assets only (styles, scripts, images) | Publish anything |
+| `just check` | The same checks CI runs before a deploy | Skip a check CI runs |
+| `just build` | Build everything for production locally. `just build front` builds the front-end assets only (styles, scripts, images). Never the deploy package: that's `just deploy build` | Publish anything |
 | `just console` | An interactive session inside the local app | Connect to a deployed app |
 | `just shell` | A shell inside the local environment. Alias: `just ssh` (the only alias) | Connect to a server |
 
@@ -127,7 +127,7 @@ Two words cover caches: `clear` empties them, `optimize` builds them the way pro
 | `just security config` | Check the app's own security settings (debug off, secure cookies, headers) | Never |
 
 - **Report only:** it never changes files. A finding that is accepted on purpose is marked in the code with a reason, never silenced in the recipe.
-- **`just check` includes it,** and CI runs the same scripts, so a finding stops a deploy the same way locally and in CI.
+- **`just check` runs it, with the pattern scans reporting only.** In `check`, findings from `code` and `config` are printed but never fail it; `deps` and `secrets` findings do. `just security` on its own fails on high and medium findings, so a project or its CI can run it strictly.
 - **Output is a short list:** severity, file and line, and what to do. `--json` writes a machine-readable report.
 
 ## Shared groups
@@ -297,11 +297,11 @@ A profile fills in the scripts for one local stack, so projects on that stack do
 
 - **Scripts only.** A profile never adds, renames or redefines a shared recipe: the names, meanings and refusals in this spec hold unchanged.
 - **`PROFILE.md`** states the spec version the profile follows, what the machine needs, what each recipe runs, and any extra rules.
-- **Settings and hooks.** A profile reads what differs between projects from one settings file in `scripts/`, and runs a project's own `scripts/<recipe>.local` as the last step of a recipe when the project has one. A project then adds steps without changing the profile's scripts.
+- **Settings and hooks.** A profile reads what differs between projects from one settings file in `scripts/`. It runs a project's own `scripts/<recipe>.before` first, `scripts/<recipe>.local` last when the recipe passed, and `scripts/<recipe>.always` when the recipe ends, passed or failed, for every recipe it fills in that ends on its own (not the watchers, logs or interactive sessions). A project adds its own steps and checks this way instead of editing the profile's scripts, so a newer profile version copies over its scripts cleanly.
 - **Extra rules may only narrow the spec,** for example "run every tool inside the local environment, never on the host".
 - **Local recipes only.** Remote groups (`deploy`, `infra`, `edge`, `servers`, `publish`, `upload`) and data from an environment stay the project's own scripts.
 - **Framework sections.** A profile may cover several frameworks on one stack. It picks the section from the project's own settings, and stops with a clear message for a framework it doesn't cover.
-- **Adopting one:** copy `templates/`, then the profile's `scripts/` over `scripts/`. From then on the project owns the scripts, as with the template.
+- **Adopting one:** copy `templates/`, then the profile's `scripts/` over `scripts/`. From then on the project owns the scripts, as with the template. Keeping its own steps in settings and hooks lets it take a newer profile version by copying again.
 - **Tool names** may appear in a profile's folder name and scripts, never in a recipe name.
 - **One version for the repository.** A profile follows the spec version it is released with; a new profile is a minor version.
 

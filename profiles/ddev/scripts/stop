@@ -4,5 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
+run_hook stop before "$@"
 
 ddev stop
+
+run_hook stop after "$@"

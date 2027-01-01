@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
-# just format, DDEV profile: fix the code style.
+# just format, DDEV profile: fix the code style. With Mutagen, files are synced before (so the
+# formatter sees the latest edits) and after (so the host sees its fixes).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
+run_hook format before "$@"
+RECIPE_SYNC_AT_END=1
+mutagen_sync
 
 case "$(project_type)" in
     laravel) ddev exec vendor/bin/pint ;;
     *) not_covered format ;;
 esac
+
+run_hook format after "$@"

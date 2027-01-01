@@ -4,8 +4,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
+run_hook optimize before "$@"
 
 case "$(project_type)" in
     laravel) ddev artisan optimize ;;
     *) not_covered optimize ;;
 esac
+
+run_hook optimize after "$@"

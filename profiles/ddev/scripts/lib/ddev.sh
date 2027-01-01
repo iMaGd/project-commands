@@ -3,9 +3,15 @@
 
 # ---- Settings ----------------------------------------------------------------------------------
 
+# The project's scripts/ folder, as an absolute path: scripts may change into DDEV_ROOT.
+SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# The repository root, where the justfile lives. Hooks get both.
+REPO_ROOT="$(cd "$SCRIPTS_DIR/.." && pwd)"
+export SCRIPTS_DIR REPO_ROOT
+
 # Read scripts/profile.env (KEY=value lines). A variable already set in the environment wins.
 load_settings() {
-    [ -f scripts/profile.env ] || return 0
+    [ -f "$SCRIPTS_DIR/profile.env" ] || return 0
     local line key value
     while IFS= read -r line || [ -n "$line" ]; do
         case "$line" in ''|'#'*) continue ;; esac
@@ -15,7 +21,7 @@ load_settings() {
         case "$value" in \"*\") value="${value#\"}"; value="${value%\"}" ;; esac
         case "$key" in *[!A-Z0-9_]*|'') echo "scripts/profile.env: can't read \"$line\"." >&2; exit 1 ;; esac
         [ -n "${!key+x}" ] || export "$key=$value"
-    done < scripts/profile.env
+    done < "$SCRIPTS_DIR/profile.env"
 }
 load_settings
 : "${ENV_TEMPLATE:=.env.example}"
@@ -24,13 +30,30 @@ load_settings
 : "${STORE_DEV:=}"
 : "${STORE_CHECK:=}"
 : "${IGNORE_PLATFORM_REQS:=}"
+: "${DDEV_ROOT:=}"
+: "${TEST_COMMAND:=}"
+: "${SEED_COMMAND:=}"
+: "${SECURITY_PATHS:=}"
+: "${SECURITY_OK_MARKERS:=}"
+: "${HTTPS_AT_EDGE:=}"
+: "${HOST_NODE_VERSION:=}"
+: "${HOST_TOOLS:=}"
+: "${PUBLISH_ASSETS:=}"
 
 # ---- Project -----------------------------------------------------------------------------------
 
-# Stop unless this is a DDEV project, and move into the folder DDEV registered for it.
+# Move into the DDEV project (DDEV_ROOT when it lives in a subfolder), stop unless it is one, and
+# move to the folder DDEV registered for it.
 require_project() {
-    [ -f .ddev/config.yaml ] || { echo "No .ddev/config.yaml here: run ddev config first." >&2; exit 1; }
+    enter_ddev_root
+    [ -f .ddev/config.yaml ] || { echo "No .ddev/config.yaml in $PWD: run ddev config first, or set DDEV_ROOT in scripts/profile.env." >&2; exit 1; }
     enter_approot
+}
+
+# Change into DDEV_ROOT, a folder relative to the repository root, when it is set.
+enter_ddev_root() {
+    [ -n "$DDEV_ROOT" ] || return 0
+    cd "$SCRIPTS_DIR/../$DDEV_ROOT" 2>/dev/null || { echo "DDEV_ROOT is $DDEV_ROOT, but there is no such folder." >&2; exit 1; }
 }
 
 # The folder DDEV registered for this project. Reads DDEV's own project list (an internal file,
@@ -47,7 +70,7 @@ registered_approot() {
         ' "$file")
         [ -n "$root" ] && { echo "$root"; return 0; }
     done
-    ddev list -j 2>/dev/null | tr '{' '\n' | grep -F "\"name\":\"$name\"" |
+    { ddev list -j 2>/dev/null || true; } | tr '{' '\n' | { grep -F "\"name\":\"$name\"" || true; } |
         sed -n 's/.*"approot":"\([^"]*\)".*/\1/p' | head -n 1
 }
 
@@ -102,13 +125,48 @@ has_service() {
         --filter "label=com.docker.compose.service=$1" --format x 2>/dev/null | grep -q x
 }
 
-# Run scripts/<recipe>.local when the project has one.
+# run_hook <recipe> before|after [args…]: run scripts/<recipe>.before, or scripts/<recipe>.local
+# (the after hook), when the project has one. The hook gets the recipe's arguments and runs from
+# the DDEV project's folder, with the settings, SCRIPTS_DIR and REPO_ROOT in its environment.
+# Running the before step also arms scripts/<recipe>.always, which runs when the recipe ends,
+# passed or failed, with the recipe's exit status as $1 and RECIPE_STATUS.
 run_hook() {
-    local hook="scripts/$1.local"
+    local recipe="$1" when="$2" hook
+    shift 2
+    case "$when" in
+        before)
+            HOOK_RECIPE="$recipe"
+            HOOK_ARGS=("$@")
+            trap 'recipe_exit $?' EXIT
+            trap 'exit 130' INT
+            trap 'exit 143' TERM
+            hook="$SCRIPTS_DIR/$recipe.before" ;;
+        after)  hook="$SCRIPTS_DIR/$recipe.local" ;;
+        *) echo "run_hook: use before or after." >&2; exit 1 ;;
+    esac
     [ -e "$hook" ] || return 0
-    [ -x "$hook" ] || { echo "$hook isn't executable: run chmod +x $hook." >&2; exit 1; }
-    echo "Running $hook"
-    "$hook"
+    [ -x "$hook" ] || { echo "scripts/${hook##*/} isn't executable: run chmod +x scripts/${hook##*/}." >&2; exit 1; }
+    echo "Running scripts/${hook##*/}"
+    "$hook" "$@"
+}
+
+# Runs when a recipe that armed its hooks ends: the project's cleanup (RECIPE_CLEANUP), then
+# scripts/<recipe>.always, then a Mutagen sync for recipes whose hooks change files the container
+# reads (RECIPE_SYNC_AT_END). The recipe keeps its exit status unless a step here fails after
+# the recipe passed.
+recipe_exit() {
+    local status="$1" hook
+    trap - EXIT INT TERM
+    if [ -n "${RECIPE_CLEANUP:-}" ]; then "$RECIPE_CLEANUP" || true; fi
+    hook="$SCRIPTS_DIR/${HOOK_RECIPE:-none}.always"
+    if [ -x "$hook" ]; then
+        echo "Running scripts/${hook##*/}"
+        RECIPE_STATUS="$status" "$hook" "$status" "${HOOK_ARGS[@]+"${HOOK_ARGS[@]}"}" || { [ "$status" -ne 0 ] || status=1; }
+    fi
+    if [ -n "${RECIPE_SYNC_AT_END:-}" ]; then
+        mutagen_sync || { [ "$status" -ne 0 ] || status=1; }
+    fi
+    exit "$status"
 }
 
 # ---- Dependencies ------------------------------------------------------------------------------
@@ -116,6 +174,19 @@ run_hook() {
 # True when Composer pulls a package over SSH, so the container needs the host's keys.
 needs_ssh() {
     grep -qsE '"url"[[:space:]]*:[[:space:]]*"(git@|ssh://)' composer.json composer.local.json
+}
+
+# The git@ and ssh:// repository URLs in composer.json and composer.local.json, one per line.
+ssh_repositories() {
+    grep -ohsE '"url"[[:space:]]*:[[:space:]]*"(git@|ssh://)[^"]*"' composer.json composer.local.json |
+        sed 's/.*"\([^"]*\)"$/\1/' | sort -u
+}
+
+# Service names .env uses as hosts (*_HOST values without dots), one per line.
+env_service_hosts() {
+    [ -f .env ] || return 0
+    sed -E 's/[[:space:]]+#.*$//' .env | sed -n 's/^[A-Z0-9_]*_HOST=["'"'"']\{0,1\}\([A-Za-z0-9_-]*\)["'"'"']\{0,1\}[[:space:]]*$/\1/p' |
+        grep -vx localhost | sort -u
 }
 
 # Load the host's SSH keys into DDEV when Composer needs them and none is loaded.
@@ -236,19 +307,23 @@ restart_daemons() {
         if printf '%s' "$cmd" | grep -qE 'artisan[[:space:]]+horizon([[:space:]]|$)'; then
             echo "Stopping Horizon after its running jobs; DDEV starts it again."
             ddev artisan horizon:terminate </dev/null || echo "Warning: horizon:terminate failed; restart the project with ddev restart." >&2
+            # Start it when it wasn't running, so update never leaves Horizon stopped.
+            ddev exec supervisorctl start "webextradaemons:$name" </dev/null >/dev/null 2>&1 || true
         else
             ddev exec supervisorctl restart "webextradaemons:$name" </dev/null || echo "Warning: the $name daemon didn't restart." >&2
         fi
     done < <(daemons)
     sleep 3
-    bad=$(ddev exec supervisorctl status 2>/dev/null </dev/null | awk '/^webextradaemons:/ && ($2 == "BACKOFF" || $2 == "FATAL") { print $1 " " $2 }')
-    [ -z "$bad" ] || echo "Warning: daemons not running: $bad (see ddev exec supervisorctl status)." >&2
+    bad=$(daemons_not_running | tr '\n' ' ')
+    [ -z "$bad" ] || echo "Warning: daemons not running: $bad(see ddev exec supervisorctl status)." >&2
     return 0
 }
 
 # Daemons supervisord reports as anything but RUNNING or STARTING, one "name STATE" per line.
+# supervisorctl status exits non-zero whenever a program isn't running: that is what's being
+# asked here, so its exit status is ignored.
 daemons_not_running() {
-    ddev exec supervisorctl status 2>/dev/null </dev/null |
+    { ddev exec supervisorctl status 2>/dev/null </dev/null || true; } |
         awk '/^webextradaemons:/ && $2 != "RUNNING" && $2 != "STARTING" { sub(/^webextradaemons:/, "", $1); print $1 " " $2 }'
 }
 
@@ -259,10 +334,13 @@ uses_mutagen() {
     ddev describe -j 2>/dev/null | grep -q '"mutagen_enabled":true'
 }
 
-# Finish syncing files between the host and the container, when Mutagen is on.
+# Finish syncing files between the host and the container, when Mutagen is on. A failed sync
+# fails the calling recipe: tests, builds and formatting on out-of-step files mislead.
 mutagen_sync() {
     uses_mutagen || return 0
-    ddev mutagen sync </dev/null >/dev/null 2>&1 || echo "Warning: ddev mutagen sync failed; files may be out of step." >&2
+    ddev mutagen sync </dev/null >/dev/null 2>&1 && return 0
+    echo "ddev mutagen sync failed: the host and the container may be out of step (see ddev mutagen status)." >&2
+    return 1
 }
 
 # The PHP requirements composer check-platform-reqs reports as not met, one per line, leaving out
@@ -278,7 +356,7 @@ platform_problems() {
 
 # A value from the app's own configuration (app.env, queue.default), as Laravel resolves it.
 app_config() {
-    ddev artisan config:show "$1" 2>/dev/null </dev/null | awk -v key="$1" '$1 == key { print $NF; exit }'
+    { ddev artisan config:show "$1" 2>/dev/null </dev/null || true; } | awk -v key="$1" '$1 == key { print $NF; exit }'
 }
 
 # True when config/horizon.php has a block for this environment, or a '*' block.
@@ -289,6 +367,67 @@ horizon_covers_env() {
 # True when the installed Horizon has horizon:listen, which restarts Horizon on code changes.
 horizon_can_listen() {
     [ -d node_modules/chokidar ] && grep -rqs "horizon:listen" vendor/laravel/horizon/src/Console
+}
+
+# Seed the database: SEED_COMMAND when set, else Laravel's database seeder.
+seed_database() {
+    if [ -n "$SEED_COMMAND" ]; then
+        bash -c "$SEED_COMMAND"
+    else
+        ddev artisan db:seed --no-interaction
+    fi
+}
+
+# Publish the front-end files of packages that ship them, so panels don't render unstyled after
+# an upgrade: Filament's assets, and Horizon's when the project publishes them.
+publish_package_assets() {
+    [ "$PUBLISH_ASSETS" != "no" ] || return 0
+    if [ -d vendor/filament/filament ]; then ddev artisan filament:assets; fi
+    # Recent Horizon serves its assets without publishing and deprecates the command: guard it,
+    # and never fail on it.
+    if [ -d public/vendor/horizon ] && grep -rqs "horizon:publish" vendor/laravel/horizon/src/Console; then
+        ddev artisan horizon:publish || echo "Warning: horizon:publish failed; Horizon's dashboard may use old assets." >&2
+    fi
+    return 0
+}
+
+# Whether the migrations table exists: prints yes or no. Fails when the database can't be
+# reached, so a brief outage is never mistaken for a first run.
+migrations_table_exists() {
+    local out
+    out=$(ddev artisan tinker --execute '$m = config("database.migrations"); $t = is_array($m) ? ($m["table"] ?? "migrations") : ($m ?: "migrations"); echo Illuminate\Support\Facades\Schema::hasTable($t) ? "yes" : "no";' 2>/dev/null </dev/null) || return 1
+    case "$out" in
+        *yes*) echo yes ;;
+        *no*)  echo no ;;
+        *) return 1 ;;
+    esac
+}
+
+# Stop the DDEV daemons: Horizon after horizon:terminate, the rest by name. start_daemons undoes it.
+stop_daemons() {
+    local name cmd
+    has_daemons || return 0
+    while IFS=$'\t' read -r name cmd; do
+        if printf '%s' "$cmd" | grep -qE 'artisan[[:space:]]+horizon([[:space:]]|$)'; then
+            ddev artisan horizon:terminate </dev/null >/dev/null 2>&1 || true
+        fi
+        ddev exec supervisorctl stop "webextradaemons:$name" </dev/null >/dev/null 2>&1 || echo "Warning: the $name daemon didn't stop." >&2
+    done < <(daemons)
+    return 0
+}
+
+# Start every DDEV daemon again.
+start_daemons() {
+    has_daemons || return 0
+    ddev exec supervisorctl start 'webextradaemons:*' </dev/null >/dev/null 2>&1 || echo "Warning: some daemons didn't start: see ddev exec supervisorctl status." >&2
+    return 0
+}
+
+# The app's database driver (mysql, mariadb, pgsql, sqlite), as Laravel resolves it.
+database_driver() {
+    local connection
+    connection=$(app_config database.default)
+    app_config "database.connections.$connection.driver"
 }
 
 # Empty Redis: through the add-on's command when it is installed.

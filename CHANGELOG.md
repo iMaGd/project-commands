@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.6.0 (draft)
+
+- **Spec change (owner's decision):** `just check` no longer fails on the security pattern scans. In `check`, `code` and `config` findings are reported only; `deps` and `secrets` findings still fail it. `just security` on its own still fails on high and medium findings.
+- Profiles run `scripts/<recipe>.before` first, `scripts/<recipe>.local` last when the recipe passed, and `scripts/<recipe>.always` when it ends either way, for every recipe they fill in that ends on its own.
+- `just build` is never the deploy package (that's `just deploy build`).
+- Template: `just setup` passes its options to the script.
+- DDEV profile: hooks for `setup`, `update`, `reset`, `start`, `stop`, `test`, `format`, `lint`, `check`, `build`, `clear`, `optimize`, `db`, `deps` and `security`; `.before` runs in `setup` and `update` before anything is installed.
+- DDEV profile: new settings `DDEV_ROOT` (a DDEV project in a subfolder), `TEST_COMMAND`, `SEED_COMMAND`, `SECURITY_PATHS`, `SECURITY_OK_MARKERS`, `HTTPS_AT_EDGE` and `HOST_NODE_VERSION`.
+- DDEV profile: `just setup --no-seed`; `just reset` seeds with `SEED_COMMAND` and names the database type and what goes.
+- DDEV profile, Laravel: `setup` and `update` publish Filament's assets, and Horizon's when the project publishes them.
+- DDEV profile: with Mutagen, `test` syncs first and `build` syncs before and after.
+- DDEV profile: `just doctor` reports the Mutagen sync status, services `.env` names that the project lacks, private repositories the loaded SSH keys can't reach, and the host's Node version.
+- DDEV profile: hooks get `REPO_ROOT`; `HOST_TOOLS` and `PUBLISH_ASSETS` settings; `setup` copies the settings template and loads SSH keys before `setup.before`, and `update` loads them before `update.before`.
+- DDEV profile: a failed Mutagen sync fails `test`, `check`, `build` and `format`; `format` syncs before and after; `test`, `check` and `build` sync again after their hooks.
+- DDEV profile: `reset` stops the DDEV daemons first and starts them again at the end, even after a failure.
+- DDEV profile: `setup` seeds only when the migrations table doesn't exist, and stops when the database can't be reached.
+- DDEV profile: `doctor`'s repository check never prompts or writes `known_hosts`; `.env` comments are ignored when looking for service hosts.
+- DDEV profile: `SECURITY_OK_MARKERS` are separated by commas and matched as plain text, and count only with a reason after them; `security.local` runs before the verdict line.
+- Fixed: `just update` could stop with exit 3 after restarting the daemons, and left Horizon stopped when it wasn't running before.
+- Fixed: a project DDEV hadn't registered made every recipe exit silently (the registered-folder lookup).
+- Fixed: `just security code` stopped at the first pattern with no match, so most of the scan didn't run on real projects (since 0.4.0).
+- Fixed: `just doctor` didn't find a DDEV project in a subfolder.
+
 ## 0.5.1 (draft)
 
 - DDEV profile: `just dev` no longer starts the `store` part by default; a platform's dev session can change remote settings.

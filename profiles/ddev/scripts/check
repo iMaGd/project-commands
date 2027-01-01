@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
-# just check, DDEV profile: every check CI runs before a deploy, in the same order.
+# just check, DDEV profile: the same checks CI runs before a deploy: lint, security, test, then
+# build when there is a front end. Each of those runs its own hooks too. scripts/check.before runs first and
+# scripts/check.local last, for the project's own checks.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
 
-./scripts/lint
-./scripts/security
-./scripts/test
-if has_front; then ./scripts/build; fi
+run_hook check before "$@"
+RECIPE_SYNC_AT_END=1
+"$SCRIPTS_DIR/lint"
+# The pattern scans (code, config) report only in check; the dependency audit can fail it.
+SECURITY_REPORT_ONLY=1 "$SCRIPTS_DIR/security"
+"$SCRIPTS_DIR/test"
+if has_front; then "$SCRIPTS_DIR/build"; fi
+run_hook check after "$@"

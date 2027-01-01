@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
+run_hook clear before "$@"
 
 case "${1:-}" in
     stage|preprod|prod|production|staging)
@@ -20,3 +21,5 @@ case "${1:-}" in
     views)  ddev artisan view:clear ;;
     *) echo "Unknown part \"$1\": use cache, config, routes or views." >&2; exit 1 ;;
 esac
+
+run_hook clear after "$@"
