@@ -161,7 +161,7 @@ One `deploy` group covers every kind of hosting (servers, containers, serverless
 | `just deploy <env> run "<command>"` | One command on the deployed app (a migration, a one-off task) | On `prod` |
 | `just deploy <env> logs` | Follow the deployed app's logs | Never |
 | `just deploy <env> status` | Read-only health checks | Never |
-| `just deploy <env> backup` | Back up the data and settings | Never |
+| `just deploy <env> backup` | Back up the data and settings | On `prod` |
 | `just deploy <env> restore-test` | Restore the latest backup somewhere throwaway, to prove it works | Never |
 | `just deploy build` | Build the deploy package only (no environment) | Never |
 

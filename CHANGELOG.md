@@ -5,6 +5,7 @@
 - Rule 1 reworded: names are short, lowercase words naming the job, not only verbs.
 - Rule 3 reworded: target first applies when a command has a target.
 - README shows the current version in its adoption example.
+- `just deploy <env> backup` asks first on `prod`.
 
 ## 0.2.0 (draft)
 
