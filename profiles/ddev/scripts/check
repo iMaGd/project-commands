@@ -2,8 +2,10 @@
 # just check, DDEV profile: every check CI runs before a deploy, in the same order.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/lib/ddev.sh
+require_project
 
 ./scripts/lint
 ./scripts/security
 ./scripts/test
-if [ -f package-lock.json ]; then ./scripts/build; fi
+if has_front; then ./scripts/build; fi

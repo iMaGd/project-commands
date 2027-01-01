@@ -10,6 +10,11 @@ case "${1:-}" in
         if [ -f composer.json ]; then ddev composer outdated --direct; fi
         if has_front; then run_front outdated || true; fi ;;
     upgrade)
+        if [ -f composer.lock ] && [ -f composer.local.json ]; then
+            echo "composer.local.json is present: composer update would write its local package paths into composer.lock." >&2
+            echo "Move it aside, run just deps upgrade, put it back, then run just update to link the local packages again. Nothing changed." >&2
+            exit 1
+        fi
         ensure_ssh
         if [ -f composer.json ]; then ddev composer update; fi
         if has_front; then run_front upgrade; fi ;;

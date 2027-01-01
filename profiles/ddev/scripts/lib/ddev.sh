@@ -23,12 +23,43 @@ load_settings
 : "${DEV_QUEUES:=default}"
 : "${STORE_DEV:=}"
 : "${STORE_CHECK:=}"
+: "${IGNORE_PLATFORM_REQS:=}"
 
 # ---- Project -----------------------------------------------------------------------------------
 
-# Stop unless this is a DDEV project.
+# Stop unless this is a DDEV project, and move into the folder DDEV registered for it.
 require_project() {
     [ -f .ddev/config.yaml ] || { echo "No .ddev/config.yaml here: run ddev config first." >&2; exit 1; }
+    enter_approot
+}
+
+# The folder DDEV registered for this project. Reads DDEV's own project list (an internal file,
+# in ~/.ddev or the XDG config folder); falls back to ddev list -j. Prints nothing when unknown.
+registered_approot() {
+    local name file root
+    name=$(project_name)
+    for file in "$HOME/.ddev/project_list.yaml" "${XDG_CONFIG_HOME:-$HOME/.config}/ddev/project_list.yaml"; do
+        [ -f "$file" ] || continue
+        root=$(awk -v name="$name:" '
+            $1 == name && /^[^[:space:]]/ { found = 1; next }
+            /^[^[:space:]]/ { found = 0 }
+            found && $1 == "approot:" { sub(/^[[:space:]]*approot:[[:space:]]*/, ""); gsub(/^["\047]|["\047][[:space:]]*$/, ""); print; exit }
+        ' "$file")
+        [ -n "$root" ] && { echo "$root"; return 0; }
+    done
+    ddev list -j 2>/dev/null | tr '{' '\n' | grep -F "\"name\":\"$name\"" |
+        sed -n 's/.*"approot":"\([^"]*\)".*/\1/p' | head -n 1
+}
+
+# DDEV refuses to start a project from a path spelled with other capitals than the one it
+# registered (Projects and projects on a case-insensitive disk). Move to the registered spelling.
+enter_approot() {
+    local root
+    root=$(registered_approot)
+    [ -n "$root" ] && [ "$root" != "$PWD" ] || return 0
+    if [ "$(printf '%s' "$root" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$PWD" | tr '[:upper:]' '[:lower:]')" ]; then
+        cd "$root"
+    fi
 }
 
 # The project type from .ddev/config.yaml: laravel, php, wordpress and so on.
@@ -154,10 +185,110 @@ require_local_app() {
     grep -q '^APP_ENV=local' .env 2>/dev/null || { echo "APP_ENV in .env isn't local. Nothing changed." >&2; exit 1; }
 }
 
-# True when a queue worker already runs as a DDEV daemon (web_extra_daemons).
+# The DDEV daemons from web_extra_daemons in .ddev/config*.yaml, one "name<TAB>command" per line.
+daemons() {
+    awk '
+        function value(s) { sub(/^[^:]*:[[:space:]]*/, "", s); gsub(/^["\047]|["\047][[:space:]]*$/, "", s); return s }
+        function flush() { if (name != "") print name "\t" cmd; name = ""; cmd = "" }
+        FNR == 1 { flush(); inblock = 0 }
+        /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+        /^[^[:space:]-]/ { flush(); inblock = ($1 == "web_extra_daemons:"); next }
+        !inblock { next }
+        /^[[:space:]]*-/ { flush(); sub(/^[[:space:]]*-[[:space:]]*/, "") }
+        /^[[:space:]]*name:/ { name = value($0) }
+        /^[[:space:]]*command:/ { cmd = value($0) }
+        END { flush() }
+    ' .ddev/config*.yaml 2>/dev/null
+}
+
+# True when the project runs DDEV daemons.
+has_daemons() {
+    [ -n "$(daemons)" ]
+}
+
+# True when a daemon's name or command matches the pattern.
+daemon_matches() {
+    daemons | grep -qE "$1"
+}
+
+# True when a queue worker already runs as a DDEV daemon.
 has_queue_daemon() {
-    grep -hsE '(artisan[[:space:]]+(horizon|queue:(work|listen))|name:[[:space:]]*["'"'"']?(horizon|queue))' .ddev/config*.yaml |
-        grep -qvE '^[[:space:]]*#'
+    daemon_matches '(^(horizon|queue)\b|artisan[[:space:]]+(horizon([[:space:]]|$)|queue:(work|listen)))'
+}
+
+# True when Horizon runs as a DDEV daemon.
+has_horizon_daemon() {
+    daemon_matches '(^horizon\b|artisan[[:space:]]+horizon([[:space:]]|$))'
+}
+
+# True when the scheduler already runs as a DDEV daemon.
+has_schedule_daemon() {
+    daemon_matches '(^(schedule|scheduler)\b|artisan[[:space:]]+schedule:(work|run))'
+}
+
+# Restart the DDEV daemons so long-running workers load the new code. Horizon gets
+# horizon:terminate, which lets running jobs finish before supervisord starts it again; every other
+# daemon is restarted by name. A failure is reported and never stops the calling recipe.
+restart_daemons() {
+    local name cmd bad
+    has_daemons || return 0
+    while IFS=$'\t' read -r name cmd; do
+        if printf '%s' "$cmd" | grep -qE 'artisan[[:space:]]+horizon([[:space:]]|$)'; then
+            echo "Stopping Horizon after its running jobs; DDEV starts it again."
+            ddev artisan horizon:terminate </dev/null || echo "Warning: horizon:terminate failed; restart the project with ddev restart." >&2
+        else
+            ddev exec supervisorctl restart "webextradaemons:$name" </dev/null || echo "Warning: the $name daemon didn't restart." >&2
+        fi
+    done < <(daemons)
+    sleep 3
+    bad=$(ddev exec supervisorctl status 2>/dev/null </dev/null | awk '/^webextradaemons:/ && ($2 == "BACKOFF" || $2 == "FATAL") { print $1 " " $2 }')
+    [ -z "$bad" ] || echo "Warning: daemons not running: $bad (see ddev exec supervisorctl status)." >&2
+    return 0
+}
+
+# Daemons supervisord reports as anything but RUNNING or STARTING, one "name STATE" per line.
+daemons_not_running() {
+    ddev exec supervisorctl status 2>/dev/null </dev/null |
+        awk '/^webextradaemons:/ && $2 != "RUNNING" && $2 != "STARTING" { sub(/^webextradaemons:/, "", $1); print $1 " " $2 }'
+}
+
+# ---- Mutagen -----------------------------------------------------------------------------------
+
+# True when the project syncs its files with Mutagen.
+uses_mutagen() {
+    ddev describe -j 2>/dev/null | grep -q '"mutagen_enabled":true'
+}
+
+# Finish syncing files between the host and the container, when Mutagen is on.
+mutagen_sync() {
+    uses_mutagen || return 0
+    ddev mutagen sync </dev/null >/dev/null 2>&1 || echo "Warning: ddev mutagen sync failed; files may be out of step." >&2
+}
+
+# The PHP requirements composer check-platform-reqs reports as not met, one per line, leaving out
+# those in IGNORE_PLATFORM_REQS. Stops with an error when the check itself can't run.
+platform_problems() {
+    local out rc=0 unmet
+    out=$(ddev exec composer check-platform-reqs --no-dev --no-ansi 2>/dev/null </dev/null) || rc=$?
+    unmet=$(printf '%s\n' "$out" | awk '$NF == "missing" || $NF == "failed" { print $1 }')
+    # A failed run that names no requirement means the check itself didn't run.
+    [ "$rc" -eq 0 ] || [ -n "$unmet" ] || return 1
+    printf '%s\n' "$unmet" | awk -v ignore=" $IGNORE_PLATFORM_REQS " 'NF && index(ignore, " " $1 " ") == 0'
+}
+
+# A value from the app's own configuration (app.env, queue.default), as Laravel resolves it.
+app_config() {
+    ddev artisan config:show "$1" 2>/dev/null </dev/null | awk -v key="$1" '$1 == key { print $NF; exit }'
+}
+
+# True when config/horizon.php has a block for this environment, or a '*' block.
+horizon_covers_env() {
+    grep -qE "^[[:space:]]*['\"]($1|\*)['\"][[:space:]]*=>" config/horizon.php 2>/dev/null
+}
+
+# True when the installed Horizon has horizon:listen, which restarts Horizon on code changes.
+horizon_can_listen() {
+    [ -d node_modules/chokidar ] && grep -rqs "horizon:listen" vendor/laravel/horizon/src/Console
 }
 
 # Empty Redis: through the add-on's command when it is installed.

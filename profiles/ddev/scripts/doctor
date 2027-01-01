@@ -20,6 +20,11 @@ if [ ! -f .ddev/config.yaml ]; then
     echo "$problems to fix."; exit 1
 fi
 ok "DDEV project type: $(project_type)"
+root=$(registered_approot)
+if [ -n "$root" ] && [ "$root" != "$PWD" ]; then
+    note "DDEV registered this project as $root, spelled differently from $PWD; the scripts move there"
+    enter_approot
+fi
 
 # ---- Services
 running=""
@@ -29,6 +34,13 @@ if is_running; then
     [ -z "$stopped" ] && ok "every DDEV service is running" || fail "DDEV services not running: $stopped(see ddev describe)"
 else
     fail "the project isn't running, so the service and app checks were skipped: run just start"
+fi
+
+# ---- Daemons
+if [ -n "$running" ] && has_daemons; then
+    down=$(daemons_not_running | tr '\n' ' ')
+    names=$(daemons | cut -f1 | tr '\n' ' ')
+    [ -z "$down" ] && ok "DDEV daemons running: $names" || fail "DDEV daemons not running: $down(see ddev exec supervisorctl status)"
 fi
 
 # ---- Dependencies
@@ -74,12 +86,21 @@ if [ "$(project_type)" = "laravel" ]; then
         ddev exec test -w storage -a -w bootstrap/cache 2>/dev/null \
             && ok "storage and bootstrap/cache are writable" \
             || fail "storage or bootstrap/cache isn't writable inside the web container"
-        ddev composer check-platform-reqs --no-dev >/dev/null 2>&1 \
-            && ok "PHP and its extensions match composer.json" \
-            || fail "PHP or an extension doesn't match composer.json: see ddev composer check-platform-reqs"
+        if unmet=$(platform_problems); then
+            unmet=$(echo $unmet)
+            [ -z "$unmet" ] && ok "PHP and its extensions match composer.json${IGNORE_PLATFORM_REQS:+ (skipping $IGNORE_PLATFORM_REQS)}" \
+                || fail "PHP requirements not met: $unmet (see ddev composer check-platform-reqs; IGNORE_PLATFORM_REQS skips one on purpose)"
+        else
+            fail "composer check-platform-reqs didn't run: see ddev composer check-platform-reqs"
+        fi
         ddev artisan db:show >/dev/null 2>&1 && ok "the database answers" || fail "the database doesn't answer: see ddev artisan db:show"
-        if [ -d vendor/laravel/horizon ]; then
+        if has_horizon_daemon; then
             ddev artisan horizon:status >/dev/null 2>&1 && ok "Horizon is running" || fail "Horizon isn't running: see ddev artisan horizon:status"
+        fi
+        if [ -d vendor/laravel/horizon ]; then
+            env=$(app_config app.env)
+            horizon_covers_env "$env" || note "config/horizon.php has no block for the $env environment (or '*'): Horizon would start no workers"
+            [ -d node_modules/chokidar ] || note "Horizon is installed but chokidar isn't: just dev queue can't reload Horizon on code changes"
         fi
     fi
 fi

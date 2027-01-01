@@ -13,12 +13,12 @@ laravel() {
     return 1
 }
 
-# Every part that applies to this project, when neither the command nor DEV_PARTS names any.
+# Every local part that applies, when neither the command nor DEV_PARTS names any. The store part
+# is never a default: a platform's dev session can change the app's remote settings.
 default_parts() {
     local parts=()
     has_front && parts+=(front)
     [ "$(project_type)" = "laravel" ] && ! has_queue_daemon && parts+=(queue)
-    [ -n "$STORE_DEV" ] && parts+=(store)
     parts+=(logs)
     echo "${parts[*]}"
 }
@@ -61,9 +61,26 @@ add_part() {
                 echo "A queue worker already runs as a DDEV daemon (web_extra_daemons in .ddev/): just dev logs shows its output." >&2
                 return 1
             fi
-            watch queue "ddev artisan queue:listen --queue=${DEV_QUEUES// /,} --tries=1" ;;
+            # Horizon works every queue its configuration names; queue:listen only DEV_QUEUES.
+            # Horizon is used only when it will process something: the app's queue runs on Redis,
+            # and config/horizon.php has a block for the app's environment.
+            if [ -d vendor/laravel/horizon ] && [ "$(app_config queue.default)" = "redis" ] &&
+                horizon_covers_env "$(app_config app.env)"; then
+                if horizon_can_listen; then
+                    watch queue "ddev artisan horizon:listen"
+                else
+                    echo "Horizon won't reload on code changes: restart just dev queue after editing jobs." >&2
+                    watch queue "ddev artisan horizon"
+                fi
+            else
+                watch queue "ddev artisan queue:listen --queue=${DEV_QUEUES// /,} --tries=1"
+            fi ;;
         schedule)
             laravel schedule || return 1
+            if has_schedule_daemon; then
+                echo "The scheduler already runs as a DDEV daemon (web_extra_daemons in .ddev/): a second one would run every task twice." >&2
+                return 1
+            fi
             watch schedule "ddev artisan schedule:work" ;;
         store)
             [ -n "$STORE_DEV" ] || { echo "Part \"store\" needs STORE_DEV in scripts/profile.env." >&2; return 1; }

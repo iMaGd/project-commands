@@ -1,6 +1,6 @@
 # Project commands
 
-Version 0.5.0 (draft)
+Version 0.5.1 (draft)
 
 Every project names its [`just`](https://just.systems) recipes the same way, whatever runs underneath, so anyone moving between projects types the same words.
 

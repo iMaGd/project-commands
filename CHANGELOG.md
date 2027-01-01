@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.1 (draft)
+
+- DDEV profile: `just dev` no longer starts the `store` part by default; a platform's dev session can change remote settings.
+- DDEV profile: `just dev schedule` is refused when the scheduler already runs as a DDEV daemon, as `dev queue` is for a queue worker.
+- DDEV profile: the `queue` part runs Horizon when it is installed, the queue runs on Redis and Horizon has a block for the app's environment, so every queue is worked; `horizon:listen` when Chokidar is installed, so code changes reload it.
+- DDEV profile: `just update` runs its hook, then restarts the DDEV daemons so workers load the new code: `horizon:terminate` for Horizon, which lets running jobs finish; a restart by name for the rest. A failed restart is a warning. With Mutagen, files are synced first and before the restart.
+- DDEV profile: `just deps upgrade` refuses while `composer.local.json` is present.
+- DDEV profile: the scripts move to the folder DDEV registered when the path is spelled with other capitals.
+- DDEV profile: `just doctor` checks every DDEV daemon, Horizon only when a daemon runs it, and skips the PHP requirements in `IGNORE_PLATFORM_REQS`; it says so when the PHP check can't run.
+- Fixed: `just check` skipped the build for pnpm and Yarn projects.
+
 ## 0.5.0 (draft)
 
 - Profiles may read a settings file and run a project's `scripts/<recipe>.local` hooks.
