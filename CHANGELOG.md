@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 (draft)
+
+- New `servers` group: `find`, `ping`, `run`, `patch`, `reboot` (with provider flags such as `--ec2`), `report`, `logs` and `diagnose`. Action first, because host names aren't a fixed list.
+- `diag` is rejected in favour of `diagnose`; `status` stays the quick health check.
+- A cheatsheet of every command in the README.
+
 ## 0.1.0 (draft)
 
 - First draft of the spec: naming rules, everyday recipes, development watchers, caches, security checks, and the deploy, infra, edge, release, publish, upload, pull and fetch commands.

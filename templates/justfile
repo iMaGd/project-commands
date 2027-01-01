@@ -1,4 +1,4 @@
-# Follows project-commands v0.1.0 (see SPEC.md in the project-commands repository).
+# Follows project-commands v0.2.0 (see SPEC.md in the project-commands repository).
 # Needs just 1.60.0 or later. Each recipe calls a script in scripts/; the scripts hold the logic
 # and are what CI calls. Delete the recipes this project doesn't need; never rename them.
 
@@ -113,6 +113,10 @@ infra +args:
 # Change the edge: just edge <env> [plan|rollback|purge|secret|logs|status]
 edge +args:
     ./scripts/edge "$@"
+
+# Work on the machines: just servers find|ping|run|patch|reboot|report|logs|diagnose <target>
+servers +args:
+    ./scripts/servers "$@"
 
 # Local database work: just db migrate|seed|import <file>
 db +args:

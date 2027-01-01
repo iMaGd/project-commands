@@ -1,6 +1,6 @@
 # Project commands
 
-Version 0.1.0 (draft)
+Version 0.2.0 (draft)
 
 Every project names its [`just`](https://just.systems) recipes the same way, whatever runs underneath, so anyone moving between projects types the same words.
 
@@ -13,7 +13,7 @@ Every project names its [`just`](https://just.systems) recipes the same way, wha
 
 1. **Verbs, lowercase, dashes only.** `env-setup`, `queue-listen`. No `:`, `_` or capitals.
 2. **No tool names in recipe or group names.** `start`, not `docker-up`; `infra`, not `terraform`.
-3. **One order everywhere: target first, then the step.** `<group> <target> [command] [options]`, for example `just deploy stage` and `just deploy stage rollback`. Leaving out the command runs the group's main job.
+3. **One order everywhere: target first, then the step.** `<group> <target> [command] [options]`, for example `just deploy stage` and `just deploy stage rollback`. Leaving out the command runs the group's main job. The `servers` group is the one exception: its targets are open-ended host names, so the action comes first (see Servers).
 4. **The target is an argument, never part of the name.** No `deploy-prod`.
 5. **No default target** for a recipe that changes something remote. Leaving it out is an error.
 6. **Short, fixed environment names:** `stage`, `preprod`, `prod`. Long forms such as `production` are refused with "did you mean prod?", never accepted as aliases. Local work has no environment name: the everyday recipes are local by definition.
@@ -139,6 +139,7 @@ Work beyond the everyday comes in groups, named after the job.
 | `deploy` | Releases to an environment, rollbacks, settings, commands on the deployed app | `just deploy stage plan` |
 | `infra` | The cloud or server resources an environment runs on | `just infra stage plan` |
 | `edge` | CDN settings, edge functions and workers, static sites | `just edge prod purge` |
+| `servers` | The machines themselves: commands, updates, reboots, logs | `just servers reboot web-3` |
 | `db` | Local database work beyond `reset` | `just db migrate`, `just db seed` |
 | `deps` | Dependency upgrades (never part of `update`) | `just deps outdated`, `just deps upgrade` |
 | `release` | Release packages, versions and tags | `just release`, `just release tag 1.4.0` |
@@ -198,6 +199,27 @@ The `edge` group deploys what runs in front of the app: CDN settings, edge funct
 - **One provider per environment is the norm.** A project with several edge parts names them in settings and picks one with `--only <name>`.
 - **`just deploy <env>` may run the edge step** when the project's settings say so; `just edge` is for changing the edge on its own.
 - **The edge always names its environment.** A bare provider deploy that defaults to production is the mistake this group exists to prevent.
+
+## Servers
+
+The `servers` group works on the machines themselves, by host or by group as the inventory names them. Here the action comes first and the target second (`just servers reboot web-3`): host and group names aren't a fixed list, so putting the fixed action words first means a host can never clash with one.
+
+| Recipe | Meaning | Asks first |
+| --- | --- | --- |
+| `just servers find <term>` | Find groups and hosts whose name matches | Never |
+| `just servers ping <target>` | Check each host is reachable | Never |
+| `just servers run <target> "<command>"` | Run one shell command on each host | On more than one host, or any production host |
+| `just servers patch <target>` | Install operating-system and package updates | Always, by the target's name |
+| `just servers reboot <target>` | Reboot through the operating system, one host at a time, waiting for each to come back | Always, by the target's name |
+| `just servers reboot <target> --ec2` | Reboot through the cloud provider's API, for a host that doesn't answer (`--vultr`, `--hetzner` and others likewise) | Always, by the target's name |
+| `just servers report <target>` | Report the installed library and package versions on each host | Never |
+| `just servers logs <target>` | The last hour of logs; `--since <time>` for longer, `--follow` for live | Never |
+| `just servers diagnose <target>` | Gather evidence after an incident: recent errors, resource use, restarts, failed services | Never |
+
+- **A target is a host or a group** from the inventory. `all` is refused: a whole fleet is named by its group.
+- **The provider flag must match the inventory.** `--ec2` on a host the inventory lists elsewhere stops before anything happens. Provider names are flags, never part of a command name.
+- **Reboots and patches go one host at a time** by default. `--all-at-once "<reason>"` overrides it and asks again.
+- **Output shows inventory names only.** Addresses appear only with `--addresses`, which keeps them out of terminal logs and agent sessions.
 
 ## Releases and publishing
 
@@ -279,7 +301,7 @@ A recipe that changes anything outside the laptop names its target, and its scri
 | `deploy-prod`, `deploy-staging` | `deploy <env>` | The target is an argument |
 | `production`, `staging` | `prod`, `stage` | One name per environment |
 | `cibuild` | `check` | CI calls the scripts, not just |
-| `diagnose`, `health` | `status` | One read-only check word |
+| `diag`, `health` | `status`, `diagnose` | Full words: `status` checks health now, `diagnose` explains an incident |
 | `exec`, `remote` | `deploy run` | Commands on a deployed app belong to `deploy` |
 | `build front --watch` | `dev front` | One name per command; watchers live under `dev` |
 
@@ -291,3 +313,6 @@ A recipe that changes anything outside the laptop names its target, and its scri
 - **Minimum just version: 1.60.0;** each justfile states it in a comment at the top.
 - **`just deploy <env>`** for the everyday deploy, with other steps after the environment.
 - **`just ssh`** is the one alias, for `just shell`.
+- **`servers` puts the action first** (`just servers reboot web-3`), because host names aren't a fixed list.
+- **Provider-specific actions are flags:** `just servers reboot web-3 --ec2`.
+- **`diagnose`, not `diag`:** full words, as with `format`.

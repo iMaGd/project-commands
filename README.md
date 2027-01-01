@@ -19,6 +19,91 @@ $ just deploy stage     # deploy to stage
 $ just deploy prod rollback
 ```
 
+## Cheatsheet
+
+Every shared command on one page. `<env>` is `stage`, `preprod` or `prod`; `<target>` is whatever the command acts on. [SPEC.md](SPEC.md) has what each one must and must never do.
+
+**Everyday (local)**
+
+```
+just                      list the recipes
+just doctor               check this machine, change nothing
+just setup                first run after cloning (safe to repeat)
+just update               after a pull: dependencies and database changes
+just reset                rebuild the local database and demo data (asks)
+just start | stop | restart
+just logs                 follow the local logs
+just test [args]          the tests, the way CI runs them
+just format               fix formatting
+just lint                 report problems, change nothing
+just check                every check CI runs before a deploy
+just build [front]        production build locally
+just console              interactive session in the app
+just shell                shell in the local environment (alias: just ssh)
+```
+
+**Development, caches and security**
+
+```
+just dev [part…]          run the watchers: front, store, queue, schedule, logs
+just clear [part]         clear local caches: cache, config, routes, views
+just clear <env> [part]   clear caches on an environment
+just optimize             build the caches as production does
+just security [part]      static checks: code, secrets, deps, config
+```
+
+**Git and data**
+
+```
+just pull                 pull the current branch
+just pull front           download built front-end assets
+just pull <env> db|files  download and apply an environment's data
+just fetch <env> db|files download only
+just db import <file>     import a fetched database copy
+```
+
+**Deploy, infra and edge**
+
+```
+just deploy <env>                    deploy (asks on prod)
+just deploy <env> plan|rollback|releases|env-setup|env|logs|status|backup|restore-test
+just deploy <env> run "<command>"    one command on the deployed app
+just deploy build                    build the deploy package only
+just infra <target> init|plan|apply|output|validate|raw
+just edge <env> [plan|rollback|purge|secret|logs|status]
+```
+
+**Servers (action first)**
+
+```
+just servers find <term>
+just servers ping <target>
+just servers run <target> "<command>"
+just servers patch <target>
+just servers reboot <target> [--ec2|--vultr|…]
+just servers report <target>
+just servers logs <target> [--since 6h|--follow]
+just servers diagnose <target>
+```
+
+**Releases**
+
+```
+just release                 build the release package from the current tag
+just release tag <version>   set the version and tag
+just publish <target>        send to a public repository (wporg, npm…)
+just upload <target>         copy to private storage (dropbox…)
+```
+
+**Other groups**
+
+```
+just db migrate | seed
+just deps outdated | upgrade
+```
+
+Remote changes ask for the target's name to be typed. Without a terminal, set `CONFIRM=<target>`.
+
 ## How it fits together
 
 - **The justfile only names things.** Each recipe calls a script in `scripts/`.
