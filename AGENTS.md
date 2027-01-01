@@ -43,7 +43,7 @@ Remote changes name their target and the script asks by typing the target's name
 
 - Plain, short English. Sentence case. No "please", "successfully" or "e.g.".
 - Facts only: every rule must be something a project can follow and check.
-- Keep the spec free of company, product and personal names. Example targets such as `wporg`, `npm` and `dropbox` are fine.
+- Keep the spec free of the owner's own company, product, server and people names. Public tools and services are fine as examples: `wporg`, `npm`, `dropbox`, CloudFront, `--ec2`. Tool names still never go in a command name.
 
 ## Commits
 

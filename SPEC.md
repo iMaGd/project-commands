@@ -1,6 +1,6 @@
 # Project commands
 
-Version 0.2.0 (draft)
+Version 0.2.1 (draft)
 
 Every project names its [`just`](https://just.systems) recipes the same way, whatever runs underneath, so anyone moving between projects types the same words.
 
@@ -11,9 +11,9 @@ Every project names its [`just`](https://just.systems) recipes the same way, wha
 
 ## The naming rules
 
-1. **Verbs, lowercase, dashes only.** `env-setup`, `queue-listen`. No `:`, `_` or capitals.
+1. **Short, lowercase words naming the job; dashes only.** `env-setup`, `queue-listen`. No `:`, `_` or capitals.
 2. **No tool names in recipe or group names.** `start`, not `docker-up`; `infra`, not `terraform`.
-3. **One order everywhere: target first, then the step.** `<group> <target> [command] [options]`, for example `just deploy stage` and `just deploy stage rollback`. Leaving out the command runs the group's main job. The `servers` group is the one exception: its targets are open-ended host names, so the action comes first (see Servers).
+3. **When a command has a target, the target comes first, then the step.** `<group> <target> [command] [options]`, for example `just deploy stage` and `just deploy stage rollback`. Leaving out the command runs the group's main job. A command with no target takes the step straight after the group (`just db migrate`). The `servers` group is the one exception: its targets are open-ended host names, so the action comes first (see Servers).
 4. **The target is an argument, never part of the name.** No `deploy-prod`.
 5. **No default target** for a recipe that changes something remote. Leaving it out is an error.
 6. **Short, fixed environment names:** `stage`, `preprod`, `prod`. Long forms such as `production` are refused with "did you mean prod?", never accepted as aliases. Local work has no environment name: the everyday recipes are local by definition.
@@ -266,7 +266,7 @@ A release is built once, then sent as is: `release` makes the package, `publish`
 A project adds its own recipes under group names of its own, and never reuses a shared name for something else.
 
 - **Name the group after the job:** `store` (an app-store listing), `plugin` (a plugin release), `queue`, `lock`, `access`.
-- **Keep the order:** `just <group> <target> [command]`.
+- **Keep the order:** `just <group> <target> [command]`, or `just <group> <command>` when there is no target.
 - **An everyday recipe that needs a project step gets it inside,** keeping the shared meaning (an asset download goes inside `update`).
 
 | Instead of | Use | Why |

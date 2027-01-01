@@ -122,7 +122,7 @@ Remote changes ask for the target's name to be typed. Without a terminal, set `C
 ## Adopting it
 
 - **Copy once, then own it.** just can't import a file from a URL, and a copied justfile works on a fresh clone before anything is installed.
-- **Say which version you follow** in the comment at the top of your justfile: `# Follows project-commands v0.1.0`.
+- **Say which version you follow** in the comment at the top of your justfile: `# Follows project-commands v0.2.1`.
 - **Point your agents at it.** Add a line to your `AGENTS.md` or `CLAUDE.md` linking to the version of `SPEC.md` you follow.
 - **Keep it out of production.** The justfile and `scripts/` are development tools: leave them out of your deploy package (for example with `export-ignore` in `.gitattributes`).
 
