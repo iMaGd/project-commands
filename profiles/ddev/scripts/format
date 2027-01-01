@@ -1,25 +1,52 @@
 #!/usr/bin/env bash
-# just format, DDEV profile: fix the code style. With Mutagen, files are synced before (so the
-# formatter sees the latest edits) and after (so the host sees its fixes).
+# just format [path…] [--only <name>], DDEV profile: fix the code style, of the whole DDEV project
+# ("main") and each app in APPS, or of the paths given (relative to the repository root; they go
+# to main, or with --only to that app). With Mutagen, files are synced before (so the formatter
+# sees the latest edits) and after (so the host sees its fixes). Hooks get the arguments.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
+parse_only "$@"
 run_hook format before "$@"
 RECIPE_SYNC_AT_END=1
 mutagen_sync
 
-case "$(project_type)" in
-    laravel) ddev exec vendor/bin/pint ;;
-    craftcms)
-        [ -x vendor/bin/ecs ] || { echo "No vendor/bin/ecs: composer require --dev craftcms/ecs, with an ecs.php." >&2; exit 1; }
-        ddev exec vendor/bin/ecs check --fix ;;
-    wordpress)
-        [ -x vendor/bin/phpcbf ] || { echo "No vendor/bin/phpcbf: composer require --dev wp-coding-standards/wpcs, with a phpcs.xml.dist." >&2; exit 1; }
-        # phpcbf exits 1 when it fixed everything, 2 when some problems remain.
-        rc=0; ddev exec vendor/bin/phpcbf $(wp_phpcs_args) || rc=$?
-        [ "$rc" -le 1 ] || exit "$rc" ;;
-    *) not_covered format ;;
-esac
+main_format() {
+    local args
+    case "$(project_type)" in
+        laravel) ddev exec vendor/bin/pint "$@" ;;
+        craftcms)
+            [ -x vendor/bin/ecs ] || { echo "No vendor/bin/ecs: composer require --dev craftcms/ecs, with an ecs.php." >&2; exit 1; }
+            ddev exec vendor/bin/ecs check --fix "$@" ;;
+        wordpress)
+            [ -x vendor/bin/phpcbf ] || { echo "No vendor/bin/phpcbf: composer require --dev wp-coding-standards/wpcs, with a phpcs.xml.dist." >&2; exit 1; }
+            args=$(wp_phpcs_args)
+            # With paths, they replace the default whole-project path.
+            [ "$#" -eq 0 ] || args="${args% .}"
+            # phpcbf exits 1 when it fixed everything, 2 when some problems remain.
+            rc=0; ddev exec vendor/bin/phpcbf $args "$@" || rc=$?
+            [ "$rc" -le 1 ] || exit "$rc" ;;
+        *) not_covered format ;;
+    esac
+}
+
+if [ -n "$ONLY" ] && [ "$ONLY" != "main" ] && ! case " $APPS " in *" $ONLY "*) true ;; *) false ;; esac; then
+    echo "just format covers main and the apps in APPS; $ONLY is a package." >&2; exit 1
+fi
+if wants main; then
+    if [ -z "$ONLY" ] || [ "$ONLY" = "main" ]; then read_paths; else PATHS=(); fi
+    main_format "${PATHS[@]+"${PATHS[@]}"}"
+fi
+for app in $APPS; do
+    wants "$app" || continue
+    if [ -n "$ONLY" ]; then
+        list=$(app_paths "$app") || exit 1
+        paths=(); while IFS= read -r line; do [ -n "$line" ] && paths+=("$line"); done <<< "$list"
+        run_app "$app" format "${paths[@]+"${paths[@]}"}"
+    elif [ "${#ARGS[@]}" -eq 0 ]; then
+        run_app "$app" format
+    fi
+done
 
 run_hook format after "$@"

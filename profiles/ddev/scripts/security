@@ -147,7 +147,7 @@ scan() {
     for p in "$@"; do [ -e "$p" ] && paths+=("$p"); done
     [ "${#paths[@]}" -eq 0 ] && return 0
     # No match is the normal case: grep's exit status must not end the scan (pipefail, set -e).
-    { grep -rnE --include='*.php' "$pattern" "${paths[@]}" 2>/dev/null || true; } | accepted_out |
+    { grep -rnE --include='*.php' --exclude-dir=vendor --exclude-dir=node_modules "$pattern" "${paths[@]}" 2>/dev/null || true; } | accepted_out |
         while IFS=: read -r file line _; do
             printf '%s\t%s\t%s:%s\t%s\n' "$severity" "$rule" "$file" "$line" "$advice"
         done
@@ -170,6 +170,7 @@ code_laravel() {
     local src=(app routes config database bootstrap) extra
     # SECURITY_PATHS may hold patterns (packages/*/src): left unquoted so the shell expands them.
     for extra in $SECURITY_PATHS; do src+=("$extra"); done
+    for extra in $(package_scan_dirs); do src+=("$extra"); done
     report < <(
         scan high sql-raw "Raw SQL built from a variable: pass values as bindings." \
             '(Raw|DB::(statement|select|insert|update|delete|unprepared))\(\s*("[^"]*\$|[^,)]*\.\s*\$)' "${src[@]}"
@@ -239,6 +240,7 @@ wp_code_paths() {
         echo "${docroot:+$docroot/}wp-content/themes"
     fi
     for extra in $SECURITY_PATHS; do echo "$extra"; done
+    package_scan_dirs
 }
 
 # $wpdb queries built from a variable and not passed through $wpdb->prepare ($wpdb->prefix and
@@ -309,6 +311,7 @@ config_wordpress() {
 code_craftcms() {
     local src=(modules src config) extra
     for extra in $SECURITY_PATHS; do src+=("$extra"); done
+    for extra in $(package_scan_dirs); do src+=("$extra"); done
     report < <(
         scan high sql-raw "Raw SQL built from a variable: pass values as parameters." \
             '(createCommand|->where|->andWhere|->orWhere)\(\s*("[^"]*\$|[^,)]*\.\s*\$)' "${src[@]}"

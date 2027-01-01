@@ -1,13 +1,29 @@
 #!/usr/bin/env bash
-# just console, DDEV profile: an interactive session inside the local app.
+# just console [part], DDEV profile: an interactive session inside the local app.
+#   (none)  the framework's own console: tinker, wp shell, craft shell
+#   db      the local database's client (MySQL, MariaDB or PostgreSQL)
+#   cache   redis-cli, when the project has a Redis service
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
 
-case "$(project_type)" in
-    laravel) ddev artisan tinker ;;
-    wordpress) ddev wp shell ;;
-    craftcms) ddev craft shell ;;
-    *) not_covered console ;;
+case "${1:-}" in
+    "")
+        case "$(project_type)" in
+            laravel) ddev artisan tinker ;;
+            wordpress) ddev wp shell ;;
+            craftcms) ddev craft shell ;;
+            *) not_covered console ;;
+        esac ;;
+    db)
+        case "$(ddev describe -j 2>/dev/null </dev/null | grep -o '"database_type":"[a-z]*"' | head -1 | cut -d'"' -f4)" in
+            postgres) ddev psql ;;
+            mysql|mariadb) ddev mysql ;;
+            *) echo "This DDEV project has no database service just console db knows." >&2; exit 1 ;;
+        esac ;;
+    cache)
+        has_service redis || { echo "This DDEV project has no redis service." >&2; exit 1; }
+        if [ -f .ddev/commands/redis/redis-cli ]; then ddev redis-cli; else ddev exec -s redis redis-cli; fi ;;
+    *) echo "Unknown part \"$1\": use db or cache, or nothing for the app's console." >&2; exit 1 ;;
 esac

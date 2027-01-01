@@ -41,6 +41,9 @@ source "$SCRIPTS_DIR/lib/settings.sh"
 : "${RELEASE_COMMAND:=}"
 : "${SECURITY_BASELINE:=}"
 : "${RELEASE_DIR:=releases}"
+: "${RELEASE_SOURCES:=}"
+: "${APPS:=}"
+: "${PACKAGES:=}"
 
 # ---- Project -----------------------------------------------------------------------------------
 
@@ -72,7 +75,7 @@ registered_approot() {
         ' "$file")
         [ -n "$root" ] && { echo "$root"; return 0; }
     done
-    { ddev list -j 2>/dev/null || true; } | tr '{' '\n' | { grep -F "\"name\":\"$name\"" || true; } |
+    { ddev list -j 2>/dev/null </dev/null || true; } | tr '{' '\n' | { grep -F "\"name\":\"$name\"" || true; } |
         sed -n 's/.*"approot":"\([^"]*\)".*/\1/p' | head -n 1
 }
 
@@ -107,7 +110,7 @@ not_covered() {
 
 # True when the project's containers are running.
 is_running() {
-    ddev describe -j 2>/dev/null | grep -q '"status_desc":"running"'
+    ddev describe -j 2>/dev/null </dev/null | grep -q '"status_desc":"running"'
 }
 
 # Start the project only when it isn't running: ddev start rebuilds the containers every time.
@@ -329,11 +332,172 @@ daemons_not_running() {
         awk '/^webextradaemons:/ && $2 != "RUNNING" && $2 != "STARTING" { sub(/^webextradaemons:/, "", $1); print $1 " " $2 }'
 }
 
+# ---- Apps, packages and paths ---------------------------------------------------------------
+
+# parse_only [args…]: takes --only <name> out of the arguments. Sets ONLY (empty when not given)
+# and ARGS (the rest, as an array). The DDEV project itself is "main"; other names come from APPS
+# and PACKAGES.
+parse_only() {
+    check_app_names
+    ONLY=""
+    ARGS=()
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --only) [ -n "${2:-}" ] || { echo "--only needs a name: main, or one from APPS or PACKAGES." >&2; exit 1; }
+                ONLY="$2"; shift 2 ;;
+            --only=*) ONLY="${1#--only=}"; shift ;;
+            *) ARGS+=("$1"); shift ;;
+        esac
+    done
+    [ -z "$ONLY" ] || [ "$ONLY" = "main" ] || case " $APPS $PACKAGES " in *" $ONLY "*) ;; *)
+        echo "Unknown name \"$ONLY\" for --only: use main, or one from APPS or PACKAGES in scripts/settings.env." >&2; exit 1 ;;
+    esac
+}
+
+# wants <name>: true when the recipe should act on that name (no --only, or --only names it).
+wants() {
+    [ -z "$ONLY" ] || [ "$ONLY" = "$1" ]
+}
+
+# The settings value APP_<NAME>_<FIELD> for an app (dashes become underscores).
+app_setting() {
+    local key
+    key="APP_$(settings_key "$1")_$2"
+    printf '%s' "${!key:-}"
+}
+
+# A folder relative to the repository root, as a path relative to the DDEV project. Fails for a
+# folder outside it.
+ddev_relative() {
+    local path="${1#./}"
+    path="${path%/}"
+    [ -n "$DDEV_ROOT" ] || { printf '%s' "${path:-.}"; return 0; }
+    case "$path" in
+        "${DDEV_ROOT%/}") printf '.' ;;
+        "${DDEV_ROOT%/}"/*) printf '%s' "${path#"${DDEV_ROOT%/}"/}" ;;
+        *) return 1 ;;
+    esac
+}
+
+# check_app_names: every APPS name is lower case letters, digits and dashes, and no two map to
+# the same settings key (legacy-edge and legacy_edge would both be APP_LEGACY_EDGE_…).
+check_app_names() {
+    local app keys=" " key
+    for app in $APPS; do
+        case "$app" in *[!a-z0-9-]*|-*|main) echo "App name \"$app\" in APPS: use lower case letters, digits and dashes, and not main." >&2; exit 1 ;; esac
+        key=$(settings_key "$app")
+        case "$keys" in *" $key "*) echo "Two apps in APPS map to the same settings key APP_${key}_…: rename one." >&2; exit 1 ;; esac
+        keys="$keys$key "
+    done
+}
+
+# run_app <name> <test|lint|format> [args…]: runs that app's command, from the repository root on
+# the host (APP_<NAME>_RUNS=host) or from the DDEV project's root in DDEV (the default), with the
+# arguments quoted onto it. An empty command means the app has none: skipped without a word.
+# RUNS covers these local recipes only; an app's deploys live in the project's own scripts.
+run_app() {
+    local name="$1" kind="$2" cmd runs node have quoted=""
+    shift 2
+    cmd=$(app_setting "$name" "$(settings_key "$kind")")
+    [ -n "$cmd" ] || return 0
+    runs=$(app_setting "$name" RUNS)
+    echo "== $name ($kind)"
+    [ "$#" -eq 0 ] || quoted=" $(printf '%q ' "$@")"
+    if [ "$runs" = "host" ]; then
+        node=$(app_setting "$name" NODE)
+        if [ -n "$node" ]; then
+            have=$(node --version 2>/dev/null | sed 's/^v//; s/\..*//')
+            [ -n "$have" ] && [ "$have" -ge "$node" ] || { echo "App $name needs Node $node or later on the host; it has ${have:-none}." >&2; return 1; }
+        fi
+        (cd "$REPO_ROOT" && bash -c "$cmd$quoted")
+    else
+        ddev exec "$cmd$quoted" </dev/null
+    fi
+}
+
+# read_paths: sets PATHS (an array) from ARGS, as paths relative to the DDEV project. Exits on a
+# path that doesn't exist or lies outside it.
+read_paths() {
+    local list line
+    PATHS=()
+    [ "${#ARGS[@]}" -gt 0 ] || return 0
+    list=$(ddev_paths "${ARGS[@]}") || exit 1
+    while IFS= read -r line; do PATHS+=("$line"); done <<< "$list"
+}
+
+# app_paths <app>: ARGS, which must lie inside the app's folder (APP_<NAME>_DIR, else its name),
+# one per line, relative to where its commands run: the repository root on the host, the DDEV
+# project's root in DDEV.
+app_paths() {
+    local dir path rel
+    dir=$(app_setting "$1" DIR); dir="${dir:-$1}"; dir="${dir%/}"
+    for path in "${ARGS[@]+"${ARGS[@]}"}"; do
+        path="${path#./}"
+        case "$path" in
+            "$dir"|"$dir"/*) ;;
+            *) echo "$path isn't inside app $1 ($dir)." >&2; return 1 ;;
+        esac
+        if [ "$(app_setting "$1" RUNS)" = "host" ]; then
+            printf '%s\n' "$path"
+        else
+            rel=$(ddev_relative "$path") || { echo "$path is outside the DDEV project." >&2; return 1; }
+            printf '%s\n' "$rel"
+        fi
+    done
+}
+
+# tool_version <command> [ddev]: the first version number (x.y or x.y.z) the command prints for
+# --version (or -V), on the host or in DDEV.
+tool_version() {
+    local out
+    if [ "${2:-}" = "ddev" ]; then
+        out=$(ddev exec "$1 --version 2>&1 || $1 -V 2>&1" </dev/null 2>/dev/null || true)
+    else
+        out=$({ "$1" --version 2>&1 || "$1" -V 2>&1; } || true)
+    fi
+    printf '%s' "$out" | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1
+}
+
+# version_at_least <have> <need>: true when have >= need, comparing dotted numbers.
+version_at_least() {
+    [ "$(printf '%s\n%s\n' "$2" "$1" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" = "$2" ]
+}
+
+# package_dir <entry>: a PACKAGES entry's folder relative to the DDEV project. Fails without a word
+# when the folder or its composer.json is missing: it is absent on fresh clones and in CI.
+package_dir() {
+    [ -f "$REPO_ROOT/$1/composer.json" ] || return 1
+    ddev_relative "$1" || { echo "Package $1 is outside the DDEV project: skipped." >&2; return 1; }
+}
+
+# The PACKAGES folders that exist, one per line, for the security code scan.
+package_scan_dirs() {
+    local pkg
+    for pkg in $PACKAGES; do package_dir "$pkg" || true; echo; done | grep . || true
+}
+
+# True when a package's composer.json has that script (test, lint).
+package_has_script() {
+    grep -qE "\"$2\"[[:space:]]*:" "$1/composer.json" 2>/dev/null &&
+        sed -n '/"scripts"[[:space:]]*:/,/^[[:space:]]*}/p' "$1/composer.json" | grep -qE "\"$2\"[[:space:]]*:"
+}
+
+# ddev_paths <path…>: paths relative to the repository root, as paths relative to the DDEV
+# project, one per line. Fails for a path that doesn't exist or lies outside the DDEV project.
+ddev_paths() {
+    local path rel
+    for path in "$@"; do
+        [ -e "$REPO_ROOT/$path" ] || { echo "No such path: $path (paths are relative to the repository root)." >&2; return 1; }
+        rel=$(ddev_relative "$path") || { echo "$path is outside the DDEV project." >&2; return 1; }
+        printf '%s\n' "$rel"
+    done
+}
+
 # ---- Mutagen -----------------------------------------------------------------------------------
 
 # True when the project syncs its files with Mutagen.
 uses_mutagen() {
-    ddev describe -j 2>/dev/null | grep -q '"mutagen_enabled":true'
+    ddev describe -j 2>/dev/null </dev/null | grep -q '"mutagen_enabled":true'
 }
 
 # Finish syncing files between the host and the container, when Mutagen is on. A failed sync
@@ -369,6 +533,38 @@ horizon_covers_env() {
 # True when the installed Horizon has horizon:listen, which restarts Horizon on code changes.
 horizon_can_listen() {
     [ -d node_modules/chokidar ] && grep -rqs "horizon:listen" vendor/laravel/horizon/src/Console
+}
+
+# True when Horizon runs the app's queues: installed, the queue connection is redis, and
+# config/horizon.php has a block for the app's environment.
+uses_horizon() {
+    [ -d vendor/laravel/horizon ] && [ "$(app_config queue.default)" = "redis" ] &&
+        horizon_covers_env "$(app_config app.env)"
+}
+
+# The app's queues as connection:queue pairs, one per line, and QUEUE_SOURCE saying where the
+# list came from. With Horizon: its supervisors for the app's environment (or '*'), merged with
+# its defaults. Otherwise DEV_QUEUES, where a bare name uses the app's default connection.
+# Call it as: queue_pairs > file, or pairs=$(queue_pairs) with QUEUE_SOURCE read from queue_source.
+queue_source() {
+    if uses_horizon; then echo "Horizon's config for environment $(app_config app.env)"; else echo "DEV_QUEUES in scripts/settings.env"; fi
+}
+queue_pairs() {
+    local default q
+    if uses_horizon; then
+        ddev exec 'php -r '"'"'require "vendor/autoload.php"; $app = require "bootstrap/app.php"; $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+            $c = config("horizon"); $envs = $c["environments"] ?? []; $env = config("app.env");
+            foreach ($envs[$env] ?? $envs["*"] ?? [] as $name => $s) {
+                $m = array_merge($c["defaults"][$name] ?? [], $s);
+                foreach ((array) ($m["queue"] ?? ["default"]) as $q) { echo ($m["connection"] ?? "redis"), ":", $q, "\n"; }
+            }'"'" </dev/null 2>/dev/null | grep -E '^[A-Za-z0-9_.-]+:[A-Za-z0-9_.:-]+$' | awk '!seen[$0]++' | grep . ||
+            echo "Couldn't read the queues from config/horizon.php (see php artisan horizon:list)." >&2
+        return 0
+    fi
+    default=$(app_config queue.default)
+    for q in $DEV_QUEUES; do
+        case "$q" in *:*) echo "$q" ;; *) echo "$default:$q" ;; esac
+    done
 }
 
 # Seed the database: SEED_COMMAND when set, else Laravel's database seeder.
@@ -606,4 +802,26 @@ craft_install() {
 craft_db_and_env() {
     ddev exec 'php -r '"'"'require "bootstrap.php"; $app = require CRAFT_VENDOR_PATH . "/craftcms/cms/bootstrap/console.php";
         preg_match("/host=([^;]+)/", $app->getDb()->dsn, $m); echo ($m[1] ?? "-"), " ", ($app->env ?: "-");'"'" 2>/dev/null </dev/null || true
+}
+
+# ---- Tests -------------------------------------------------------------------------------------
+
+# Stop with a clear message when the Laravel tests name a database (DB_DATABASE in phpunit.xml or
+# phpunit.xml.dist) on MySQL, MariaDB or PostgreSQL that doesn't exist in DDEV's database.
+# SQLite and an unset database are left to the tests.
+check_test_database() {
+    local file conn name list
+    for file in phpunit.xml phpunit.xml.dist; do [ -f "$file" ] && break; done
+    [ -f "$file" ] || return 0
+    conn=$(sed -n 's/.*name="DB_CONNECTION"[^>]*value="\([^"]*\)".*/\1/p' "$file" | head -1)
+    name=$(sed -n 's/.*name="DB_DATABASE"[^>]*value="\([^"]*\)".*/\1/p' "$file" | head -1)
+    [ -n "$name" ] && [ "$name" != ":memory:" ] || return 0
+    case "$conn" in
+        mysql|mariadb) list=$(ddev mysql -N -e 'SHOW DATABASES' </dev/null 2>/dev/null) || return 0 ;;
+        pgsql) list=$(ddev exec -s db "psql -U db -d db -Atc 'SELECT datname FROM pg_database'" </dev/null 2>/dev/null) || return 0 ;;
+        *) return 0 ;;
+    esac
+    printf '%s\n' "$list" | grep -qxF "$name" && return 0
+    echo "The tests use database $name ($file), which doesn't exist in DDEV's database: create it, for example with a test.before hook." >&2
+    exit 1
 }

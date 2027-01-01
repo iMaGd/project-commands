@@ -64,8 +64,7 @@ add_part() {
             # Horizon works every queue its configuration names; queue:listen only DEV_QUEUES.
             # Horizon is used only when it will process something: the app's queue runs on Redis,
             # and config/horizon.php has a block for the app's environment.
-            if [ -d vendor/laravel/horizon ] && [ "$(app_config queue.default)" = "redis" ] &&
-                horizon_covers_env "$(app_config app.env)"; then
+            if uses_horizon; then
                 if horizon_can_listen; then
                     watch queue "ddev artisan horizon:listen"
                 else
@@ -73,7 +72,13 @@ add_part() {
                     watch queue "ddev artisan horizon"
                 fi
             else
-                watch queue "ddev artisan queue:listen --queue=${DEV_QUEUES// /,} --tries=1"
+                # One listener per connection, on its queues in DEV_QUEUES order.
+                conns=$(queue_pairs | cut -d: -f1 | awk '!seen[$0]++')
+                for conn in $conns; do
+                    list=$(queue_pairs | awk -F: -v c="$conn" '$1 == c { print $2 }' | paste -sd, -)
+                    if [ "$(printf '%s\n' $conns | wc -l | tr -d ' ')" -eq 1 ]; then label=queue; else label="queue:$conn"; fi
+                    watch "$label" "ddev artisan queue:listen $conn --queue=$list --tries=1"
+                done
             fi ;;
         schedule)
             laravel schedule || return 1

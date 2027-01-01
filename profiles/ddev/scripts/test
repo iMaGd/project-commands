@@ -1,21 +1,28 @@
 #!/usr/bin/env bash
-# just test [args], DDEV profile: the tests, run the way CI runs them. TEST_COMMAND in
-# scripts/settings.env replaces the default (another database, a DDEV test command); it gets the
-# arguments. Runs scripts/test.before first and scripts/test.local last.
+# just test [--only <name>] [args], DDEV profile: the tests, run the way CI runs them, for the DDEV
+# project ("main"), then each app in APPS and each package in PACKAGES. The arguments go to main,
+# or with --only to the one named. TEST_COMMAND in scripts/settings.env replaces main's default
+# (another database, a DDEV test command). Runs scripts/test.before first and scripts/test.local
+# last.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
+parse_only "$@"
 
 run_hook test before "$@"
 # After the hooks (test.local, test.always) put things back, the container must see them.
 RECIPE_SYNC_AT_END=1
+is_running || { echo "The DDEV project isn't running: run just start first." >&2; exit 1; }
 mutagen_sync
-if [ -n "$TEST_COMMAND" ]; then
-    bash -c "$TEST_COMMAND \"\$@\"" test "$@"
-else
+
+main_tests() {
+    if [ -n "$TEST_COMMAND" ]; then
+        bash -c "$TEST_COMMAND \"\$@\"" test "$@"
+        return
+    fi
     case "$(project_type)" in
-        laravel) ddev artisan test "$@" ;;
+        laravel) check_test_database; ddev artisan test "$@" ;;
         craftcms)
             if [ -x vendor/bin/pest ]; then ddev exec vendor/bin/pest "$@"
             elif [ -x vendor/bin/phpunit ]; then ddev exec vendor/bin/phpunit "$@"
@@ -26,5 +33,36 @@ else
             wp_run_tests "$@" ;;
         *) not_covered test ;;
     esac
-fi
+}
+
+# A package's tests: with its own vendor/ (so its tools are installed), its composer test script,
+# else its own Pest or PHPUnit; without, the project's runner with the package's phpunit.xml. A
+# path package whose tests run from the app's suite has neither, and is skipped.
+package_tests() {
+    local pkg="$1" dir="$2" config quoted=""
+    shift 2
+    [ "$#" -eq 0 ] || quoted=" $(printf '%q ' "$@")"
+    echo "== $pkg (test)"
+    if [ -d "$dir/vendor" ] && package_has_script "$dir" test; then ddev exec -d "/var/www/html/$dir" "composer test --$quoted" </dev/null; return; fi
+    if [ -x "$dir/vendor/bin/pest" ]; then ddev exec -d "/var/www/html/$dir" "vendor/bin/pest$quoted" </dev/null; return; fi
+    if [ -x "$dir/vendor/bin/phpunit" ]; then ddev exec -d "/var/www/html/$dir" "vendor/bin/phpunit$quoted" </dev/null; return; fi
+    for config in "$dir/phpunit.xml" "$dir/phpunit.xml.dist"; do
+        [ -f "$config" ] || continue
+        if [ -x vendor/bin/pest ]; then ddev exec "vendor/bin/pest --configuration $(printf %q "$config")$quoted" </dev/null; return; fi
+        if [ -x vendor/bin/phpunit ]; then ddev exec "vendor/bin/phpunit -c $(printf %q "$config")$quoted" </dev/null; return; fi
+    done
+    echo "Package $pkg has no tests to run here (no vendor/ of its own, and no phpunit.xml): skipped." >&2
+}
+
+# Arguments go to main without --only, or to the one --only names.
+if wants main; then main_tests "${ARGS[@]+"${ARGS[@]}"}"; fi
+for app in $APPS; do
+    wants "$app" || continue
+    if [ -n "$ONLY" ]; then run_app "$app" test "${ARGS[@]+"${ARGS[@]}"}"; else run_app "$app" test; fi
+done
+for pkg in $PACKAGES; do
+    wants "$pkg" || continue
+    dir=$(package_dir "$pkg") || continue
+    if [ -n "$ONLY" ]; then package_tests "$pkg" "$dir" "${ARGS[@]+"${ARGS[@]}"}"; else package_tests "$pkg" "$dir"; fi
+done
 run_hook test after "$@"

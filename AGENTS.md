@@ -27,6 +27,7 @@ These came from the owner's review, one by one:
 - **Provider-specific actions are flags:** `just servers reboot web-3 --ec2` (the owner's choice over `--hard` and `ec2-reboot`). Provider names never go in a command name.
 - **`diagnose`, not `diag`;** `status` is the quick health check, `diagnose` gathers evidence after an incident.
 - **Profiles live on `main` under `profiles/<name>/`,** not on branches that follow `main`. They fill in scripts for one local stack and never change a name. `profiles/ddev/` is a generic DDEV base with Laravel, WordPress and Craft CMS sections, picked from the project type in `.ddev/config.yaml`. Profiles share the repository's version. The DDEV profile reads its section of `scripts/settings.env` (named `scripts/profile.env` before 0.10.0) and runs `scripts/<recipe>.local` hooks (owner's defaults, 0.5.0). Its one exception to "every tool runs inside DDEV" is the `store` part, which runs an app-store platform's command line on the host. The WordPress section (0.7.0) covers a plugin repository and a site repository, not Bedrock; the Craft CMS section came in 0.8.0; a raw artisan passthrough (`just artisan …`) stays out because it puts a tool in a recipe name.
+- **Added in 0.11.0 (owner's decisions):** a shared local `queue` group (remote queues go through `deploy <env> run`); projects may add their own steps inside shared groups, named after the job and never reusing a shared step; `APPS` and `PACKAGES` settings, with `--only <name>`.
 - **Minimum just version: 1.60.0.**
 
 ## Safety rules the spec carries

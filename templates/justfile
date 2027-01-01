@@ -1,4 +1,4 @@
-# Follows project-commands v0.10.0 (see SPEC.md in the project-commands repository).
+# Follows project-commands v0.11.0 (see SPEC.md in the project-commands repository).
 # Needs just 1.60.0 or later. Each recipe calls a script in scripts/; the scripts hold the logic
 # and are what CI calls. Delete the recipes this project doesn't need; never rename them.
 
@@ -50,13 +50,13 @@ logs:
 test *args:
     ./scripts/test "$@"
 
-# Format the code
-format:
-    ./scripts/format
+# Format the code: just format [path…] [--only <app>]
+format *args:
+    ./scripts/format "$@"
 
-# Report style and static-analysis problems
-lint:
-    ./scripts/lint
+# Report style and static-analysis problems: just lint [path…] [--only <app>]
+lint *args:
+    ./scripts/lint "$@"
 
 # Run every check CI runs before a deploy
 check:
@@ -66,9 +66,9 @@ check:
 build *part:
     ./scripts/build "$@"
 
-# Open an interactive session inside the local app
-console:
-    ./scripts/console
+# Open an interactive session inside the local app: just console [db|cache]
+console *part:
+    ./scripts/console "$@"
 
 # Open a shell inside the local environment
 shell:
@@ -122,11 +122,15 @@ servers +args:
 db +args:
     ./scripts/db "$@"
 
+# Local queue work: just queue status|failed|retry <id>|all|clear [<queue>|--failed]|reload|watch
+queue +args:
+    ./scripts/queue "$@"
+
 # Dependency upgrades: just deps outdated|upgrade
 deps +args:
     ./scripts/deps "$@"
 
-# Build the release package: just release | just release tag <version>
+# Build the release package: just release | just release check | just release tag <version>
 release *args:
     ./scripts/release "$@"
 

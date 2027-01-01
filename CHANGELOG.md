@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.11.0 (draft)
+
+New names and several apps. The owner decided the items marked **(owner's decision)**; the rest follow the review of the projects that adopt the spec, approved by the owner's reviewer.
+
+- **(owner's decision)** New shared local group `queue`: `status`, `failed`, `retry <id>|all`, `clear [<queue>]`, `clear --failed`, `reload` and `watch`. Remote queues go through `deploy <env> run`. `failed` shows id, class, queue and time only; `retry all` and `clear` ask, even locally; `reload` lets running jobs finish and leaves the scheduler alone; `watch` runs only when no background worker does.
+- **(owner's decision)** Projects may add their own steps inside shared groups, named after the job and never reusing a shared step name (`just deploy <env> finish`, `just deps lock`, `just setup packages`).
+- **(owner's decision)** Several apps in one repository: `APPS` (each with its own test, lint and format commands, where they run and the host Node version) and `PACKAGES` (library folders, for `test`, `lint` and `security`; a missing one is skipped). Bare recipes cover everything; `--only <name>` narrows. A nested repository cloned on its own gets its own justfile; a parent never calls its remote groups.
+- `just console [part]`: `db` and `cache` open the local database's and cache's clients.
+- `just format [path…]` and `just lint [path…]`, with paths relative to the repository root. Hooks get the paths; `lint`'s whole-project hook checks still run.
+- `just release check` builds and tests the package from the working tree, with no tag, and keeps nothing. Adoption note: `release` needs a tag.
+- `pull front` includes putting the assets in place; overwriting tracked files refuses uncommitted changes and lists the files replaced.
+- Project recipes: switches are project groups, changed one way when the value is committed, showing the current value first; access and locks name the account (`just access <account> grant|revoke|lock`); a recipe that uses an outside quota says so.
+- Edge targets may be zones listed in settings; they ask like `prod`. `servers` output can mask inventory names, addresses and site names, on by default when `prod` is private.
+- `start` and `stop` cover every local service, a separate test stack included; `stop` says what it leaves running; `restart` says whether it rebuilds; `test` checks what it needs is running.
+- A framework's own scripts stay; a recipe may call one, never alongside its own steps for the same job.
+- DDEV profile: fills in `queue` (Laravel), `console db` and `console cache`, paths and `--only` for `format`, `lint` and `test`, `APPS` and `PACKAGES` (packages are scanned by `security code`, which now skips `vendor/` and `node_modules/`), and `release check`. `test` fails when DDEV isn't running, and for Laravel when the test database `phpunit.xml` names is missing. `stop` says what it leaves running. `doctor` checks each app's folder and host Node version.
+- DDEV profile, from the review: the queue list comes from Horizon's config for the app's environment when Horizon runs the queues, else `DEV_QUEUES`, which takes `connection:queue` pairs and must list every queue; each step prints the list and its source, and `clear` names the exact queues. `clear --failed` replaces `clear failed`. `just dev queue` runs one listener per connection.
+- DDEV profile, from the review: `release check` runs no hooks, needs `RELEASE_COMMAND` to write `$RELEASE_PACKAGE`, and fails when the build writes elsewhere in `RELEASE_DIR`. Before a `RELEASE_COMMAND` build, in `release` and `release check`, files git ignores in the sources (`RELEASE_SOURCES`, else the tracked top-level folders but `.ddev/`) stop it.
+- DDEV profile, from the review: app commands run from the repository root (DDEV's root in DDEV); empty commands mean none; `APP_<NAME>_TOOLS` with version floors, checked by `doctor`; `RUNS` covers local recipes only; names that map to the same settings key are refused. A package's own `composer test` and `lint` scripts run only when it has its own `vendor/`.
+- DDEV profile fix: `ddev describe` and `ddev list` no longer read the recipe's input, which swallowed input meant for a later command (`echo "SELECT 1" | just console db`).
+
 ## 0.10.0 (draft)
 
 Environments, deploys and settings. The owner decided the items marked **(owner's decision)**; the rest follow the review of the projects that adopt the spec, approved by the owner's reviewer.

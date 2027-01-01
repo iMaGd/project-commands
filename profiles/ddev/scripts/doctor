@@ -104,6 +104,42 @@ if [ -n "$HOST_NODE_VERSION" ]; then
     fi
 fi
 
+# ---- Apps (APPS)
+( check_app_names ) || fail "app names in APPS: see above"
+for app in $APPS; do
+    runs=$(app_setting "$app" RUNS)
+    # APP_<NAME>_TOOLS: commands the app needs, each with an optional version floor (python3>=3.8).
+    for tool in $(app_setting "$app" TOOLS); do
+        cmd="${tool%%>=*}"; need=""; [ "$cmd" = "$tool" ] || need="${tool#*>=}"
+        where=host; [ "$runs" = "host" ] || where=ddev
+        if [ "$where" = "ddev" ]; then
+            ddev exec "command -v $(printf %q "$cmd")" </dev/null >/dev/null 2>&1 || { fail "app $app: $cmd isn't installed in DDEV"; continue; }
+        else
+            command -v "$cmd" >/dev/null || { fail "app $app: $cmd isn't installed on the host"; continue; }
+        fi
+        if [ -z "$need" ]; then ok "app $app: $cmd ($where)"; continue; fi
+        have=$(tool_version "$cmd" "$where")
+        if [ -n "$have" ] && version_at_least "$have" "$need"; then ok "app $app: $cmd $have ($where, needs $need or later)"
+        else fail "app $app needs $cmd $need or later ($where); it has ${have:-an unknown version}"; fi
+    done
+    dir=$(app_setting "$app" DIR); dir="${dir:-$app}"
+    if [ ! -d "$REPO_ROOT/$dir" ]; then fail "app $app: no folder $dir (APP_$(settings_key "$app")_DIR)"; continue; fi
+    if [ "$runs" = "host" ]; then
+        need=$(app_setting "$app" NODE)
+        if [ -n "$need" ]; then
+            have=$(node --version 2>/dev/null | sed 's/^v//; s/\..*//')
+            if [ -n "$have" ] && [ "$have" -ge "$need" ]; then ok "app $app: host Node $have (needs $need or later)"
+            else fail "app $app needs Node $need or later on the host; it has ${have:-none}"; fi
+        else
+            ok "app $app runs on the host"
+        fi
+    elif ddev_relative "$dir" >/dev/null; then
+        ok "app $app runs in DDEV"
+    else
+        fail "app $app runs in DDEV, but its folder $dir is outside the DDEV project: set APP_$(settings_key "$app")_RUNS=host"
+    fi
+done
+
 # ---- Store part (runs on the host)
 if [ -n "$STORE_DEV" ]; then
     tool="${STORE_DEV%% *}"

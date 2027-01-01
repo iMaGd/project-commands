@@ -4,6 +4,12 @@
 #   RELEASE_COMMAND set: it builds the package (compiled assets, production Composer packages).
 #   Empty: a WordPress plugin repository is packed from its tracked files, leaving out what
 #   .distignore lists, into <slug>/ inside the zip.
+#   Before a RELEASE_COMMAND build, files git ignores in the sources (RELEASE_SOURCES, else the
+#   tracked top-level folders) stop it: the command could pack them.
+# just release check: the same build from the working tree, with no tag needed, into a temporary
+# folder inside RELEASE_DIR; it tests the zip and deletes it. It warns on uncommitted changes and
+# never tags, records a checksum or sends anything. It runs no hooks, and RELEASE_COMMAND must
+# write $RELEASE_PACKAGE: a build that writes anywhere else in RELEASE_DIR fails the check.
 # just release tag <version> belongs to the project: how a version is set and the changelog
 # written differs too much. Runs scripts/release.before first and scripts/release.local last.
 set -euo pipefail
@@ -11,20 +17,32 @@ cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
 
+checking=""
 case "${1:-}" in
     "") ;;
+    check) checking=1 ;;
     tag) echo "just release tag isn't covered by the DDEV profile: add it to scripts/release." >&2; exit 1 ;;
-    *) echo "Unknown step \"$1\": use just release or just release tag <version>." >&2; exit 1 ;;
+    *) echo "Unknown step \"$1\": use just release, just release check or just release tag <version>." >&2; exit 1 ;;
 esac
 
 plugin=""
 [ "$(project_type)" = "wordpress" ] && [ "$(wp_layout)" = "plugin" ] && plugin=1
 [ -n "$RELEASE_COMMAND" ] || [ -n "$plugin" ] || not_covered release
 
-tag=$(git describe --exact-match --tags 2>/dev/null) || { echo "The current commit has no tag: run just release tag <version> first. Nothing built." >&2; exit 1; }
-[ -z "$(git status --porcelain)" ] || { echo "The working tree has changes: commit or stash them first. Nothing built." >&2; exit 1; }
-version="${tag#v}"
-if [ -n "$plugin" ]; then
+if [ -n "$checking" ]; then
+    [ -z "$(git status --porcelain)" ] || echo "Warning: the working tree has changes; this check builds them, a release wouldn't." >&2
+    version="check"
+    if tag=$(git describe --exact-match --tags 2>/dev/null); then version="${tag#v}"; fi
+elif tag=$(git describe --exact-match --tags 2>/dev/null); then
+    [ -z "$(git status --porcelain)" ] || { echo "The working tree has changes: commit or stash them first. Nothing built." >&2; exit 1; }
+    version="${tag#v}"
+else
+    echo "The current commit has no tag: run just release tag <version> first, or just release check to try the build. Nothing built." >&2
+    exit 1
+fi
+if [ -n "$plugin" ] && [ -n "$checking" ]; then
+    slug=$(wp_plugin_slug)
+elif [ -n "$plugin" ]; then
     header=$(wp_header Version)
     [ "$version" = "$header" ] || { echo "Tag $tag doesn't match the plugin's Version: $header. Nothing built." >&2; exit 1; }
     slug=$(wp_plugin_slug)
@@ -32,22 +50,67 @@ else
     slug=$(project_name)
 fi
 
-dir="${RELEASE_DIR%/}"
+# Deletes release check's temporary folder, whatever happened.
+remove_check_dir() {
+    case "$dir" in */.check-[0-9]*) rm -rf -- "$dir" ;; esac
+    mutagen_sync || true
+}
+
+# Files git ignores inside the release sources, one per line (ignored folders as one line).
+ignored_in_sources() {
+    local sources="${RELEASE_SOURCES:-}"
+    # Default: the tracked top-level folders, but not .ddev/, which DDEV fills and never ships.
+    [ -n "$sources" ] || sources=$(git ls-files | awk -F/ 'NF > 1 && $1 != ".ddev" { print $1 }' | sort -u | tr '\n' ' ')
+    [ -n "$sources" ] || return 0
+    # shellcheck disable=SC2086 # the sources are separate folder names
+    git ls-files --others --ignored --exclude-standard --directory -- $sources
+}
+
+real_dir="${RELEASE_DIR%/}"
+dir="$real_dir"
+if [ -n "$checking" ]; then
+    # A temporary folder inside RELEASE_DIR (git-ignored), so the container sees it too. The
+    # check runs no hooks, so it removes the folder itself.
+    dir="$dir/.check-$$"
+    trap remove_check_dir EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+fi
+if [ -n "$RELEASE_COMMAND" ]; then
+    ignored=$(ignored_in_sources)
+    if [ -n "$ignored" ]; then
+        echo "Files git ignores are in the release sources, and RELEASE_COMMAND could pack them:" >&2
+        printf '%s\n' "$ignored" | head -20 | sed 's/^/  /' >&2
+        echo "Delete them, or set RELEASE_SOURCES to the folders the build packs. Nothing built." >&2
+        exit 1
+    fi
+fi
 package="$dir/$slug-$version.zip"
 mkdir -p "$dir"
 rm -f "$package" "$package.sha256"
 export RELEASE_VERSION="$version" RELEASE_SLUG="$slug" RELEASE_PACKAGE="$package" RELEASE_DIR="$dir"
 
-run_hook release before "$@"
+[ -n "$checking" ] || run_hook release before "$@"
 mutagen_sync
 
 if [ -n "$RELEASE_COMMAND" ]; then
-    # Contract: the command writes RELEASE_PACKAGE. When it keeps its own file name instead, the
-    # one new zip in RELEASE_DIR is taken.
+    # Contract: the command writes RELEASE_PACKAGE. When it keeps its own file name instead, a
+    # release takes the one new zip in RELEASE_DIR; a check refuses, because such a build would
+    # overwrite real releases.
     marker="$dir/.release-start"
     touch "$marker"
     bash -c "$RELEASE_COMMAND"
     mutagen_sync
+    if [ -n "$checking" ]; then
+        touched=$(find "$real_dir" -path "$dir" -prune -o -type f -newer "$marker" -print 2>/dev/null)
+        if [ -n "$touched" ]; then
+            echo "RELEASE_COMMAND wrote into $real_dir outside \$RELEASE_PACKAGE:" >&2
+            printf '%s\n' "$touched" | sed 's/^/  /' >&2
+            echo "Make the build write \$RELEASE_PACKAGE and honour RELEASE_DIR before using just release check." >&2
+            exit 1
+        fi
+        [ -f "$package" ] || { echo "RELEASE_COMMAND didn't write \$RELEASE_PACKAGE ($package): just release check needs it." >&2; exit 1; }
+    fi
     if [ ! -f "$package" ]; then
         made=$(find "$dir" -maxdepth 1 -name '*.zip' -newer "$marker" 2>/dev/null)
         rm -f "$marker"
@@ -78,6 +141,13 @@ fi
 
 [ -f "$package" ] || { echo "No package at $package." >&2; exit 1; }
 name=$(basename "$package")
+if [ -n "$checking" ]; then
+    ddev exec "cd $(printf %q "$(dirname "$package")") && unzip -tq $(printf %q "$name") >/dev/null" </dev/null \
+        || { echo "$package isn't a valid zip." >&2; exit 1; }
+    files=$(ddev exec "unzip -Z1 $(printf %q "$package") | grep -cv '/\$'" </dev/null | tr -d '[:space:]')
+    echo "Check passed: $name builds and unzips ($files files, $(du -h "$package" | cut -f1 | tr -d ' ')). Nothing kept, tagged or sent."
+    exit 0
+fi
 ddev exec "cd $(printf %q "$(dirname "$package")") && unzip -tq $(printf %q "$name") >/dev/null && sha256sum $(printf %q "$name") > $(printf %q "$name.sha256")" </dev/null \
     || { echo "$package isn't a valid zip." >&2; exit 1; }
 mutagen_sync

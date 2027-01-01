@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# just queue <step>, DDEV profile: local queue work, Laravel only. A queue on an environment goes
+# through just deploy <env> run, never here.
+#   status               jobs waiting on each queue, failed jobs, and the worker daemons
+#   failed               failed jobs: id, class, queue and time, never payloads or errors
+#   retry <id> | all     put failed jobs back (all asks)
+#   clear [<queue>]      delete the jobs waiting on that queue, or on every queue (asks)
+#   clear --failed       delete the failed jobs (asks)
+#   reload               restart the workers so they load new code; running jobs finish first
+#   watch                run the workers in the foreground, when no daemon runs them
+# The queues: Horizon's config for the app's environment when Horizon runs them, else DEV_QUEUES in
+# scripts/settings.env (connection:queue pairs, or names on the default connection), which must then
+# list every queue. Each step prints the list and where it came from. Hooks run for every step but
+# watch.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lib/ddev.sh
+source "$SCRIPTS_DIR/lib/confirm.sh"
+require_project
+
+[ "$(project_type)" = "laravel" ] || not_covered queue
+step="${1:-}"
+[ -n "$step" ] || { echo "Name a step: just queue status|failed|retry <id>|all|clear [<queue>|--failed]|reload|watch." >&2; exit 1; }
+shift
+
+if [ "$step" = "watch" ]; then
+    if has_queue_daemon; then
+        name=$(daemons | awk -F'\t' '$1 ~ /^(horizon|queue)/ || $2 ~ /artisan[[:space:]]+(horizon|queue:(work|listen))/ { print $1; exit }')
+        echo "A queue worker already runs as a DDEV daemon ($name). Stop it first: ddev exec supervisorctl stop webextradaemons:$name" >&2
+        exit 1
+    fi
+    exec "$SCRIPTS_DIR/dev" queue
+fi
+
+ensure_started
+require_local_app
+run_hook queue before "$step" "$@"
+
+connection=$(app_config queue.default)
+pairs=$(queue_pairs | tr '\n' ' ')
+pairs="${pairs% }"
+show_queues() {
+    echo "Queues: ${pairs:-none} (from $(queue_source))."
+}
+
+case "$step" in
+    status)
+        show_queues
+        [ -z "$pairs" ] || ddev artisan queue:monitor "${pairs// /,}" </dev/null || echo "queue:monitor failed: the connection may not report sizes." >&2
+        # queue:failed prints one line per failed job; its header and empty message aren't jobs.
+        count=$({ ddev artisan queue:failed </dev/null 2>/dev/null || true; } | grep -cE '^[[:space:]]*[0-9]{4}-[0-9]{2}-[0-9]{2}' || true)
+        echo "Failed jobs: $count (just queue failed lists them)"
+        if has_queue_daemon; then
+            bad=$(daemons_not_running | tr '\n' ' ')
+            if [ -z "$bad" ]; then echo "Worker daemons: running"; else echo "Daemons not running: $bad"; fi
+        else
+            echo "No worker runs as a DDEV daemon: just queue watch or just dev queue runs one."
+        fi
+        ;;
+    failed)
+        # Laravel's list shows the time, id, connection, queue and class: no payload, no error.
+        ddev artisan queue:failed </dev/null
+        ;;
+    retry)
+        target="${1:-}"
+        [ -n "$target" ] || { echo "Name a failed job's id, or all: just queue retry <id>|all." >&2; exit 1; }
+        if [ "$target" = "all" ]; then
+            confirm_target retry-all "the local queue: every failed job goes back on its queue"
+        fi
+        ddev artisan queue:retry "$target" </dev/null
+        ;;
+    clear)
+        target="${1:-}"
+        if [ "$target" = "--failed" ]; then
+            confirm_target clear-failed "the local queue: every failed job is deleted"
+            ddev artisan queue:flush </dev/null
+        else
+            if [ -n "$target" ]; then
+                # A bare name is looked up in the list, so its connection is the right one.
+                case "$target" in
+                    *:*) chosen="$target" ;;
+                    *) chosen=$(printf '%s\n' $pairs | awk -F: -v q="$target" '$2 == q' | tr '\n' ' '); chosen="${chosen% }"
+                       [ -n "$chosen" ] || chosen="$connection:$target" ;;
+                esac
+            else
+                show_queues
+                chosen="$pairs"
+            fi
+            [ -n "$chosen" ] || { echo "No queues to clear." >&2; exit 1; }
+            confirm_target clear "the local queue: every job waiting on $chosen is deleted (failed jobs stay)"
+            for pair in $chosen; do ddev artisan queue:clear "${pair%%:*}" --queue="${pair#*:}" </dev/null; done
+        fi
+        ;;
+    reload)
+        if ! has_queue_daemon; then
+            echo "No worker runs as a DDEV daemon. A worker from just dev queue or just queue watch reloads on its own."
+        elif has_horizon_daemon; then
+            echo "Stopping Horizon after its running jobs; DDEV starts it again."
+            ddev artisan horizon:terminate </dev/null
+            sleep 2
+            for name in $(daemons | awk -F'\t' '$2 ~ /artisan[[:space:]]+horizon([[:space:]]|$)/ { print $1 }'); do
+                ddev exec supervisorctl start "webextradaemons:$name" </dev/null >/dev/null 2>&1 || true
+            done
+        else
+            # Workers finish their current job, then exit; supervisord starts them again.
+            ddev artisan queue:restart </dev/null
+        fi
+        ;;
+    *) echo "Unknown step \"$step\": use status, failed, retry, clear, reload or watch." >&2; exit 1 ;;
+esac
+
+run_hook queue after "$step" "$@"

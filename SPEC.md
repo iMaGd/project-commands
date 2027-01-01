@@ -1,6 +1,6 @@
 # Project commands
 
-Version 0.10.0 (draft)
+Version 0.11.0 (draft)
 
 Every project names its [`just`](https://just.systems) recipes the same way, whatever runs underneath, so anyone moving between projects types the same words.
 
@@ -83,14 +83,30 @@ Every project has these names, with no group. They act on the local machine only
 | `just restart` | Stop, then start | Touch other projects |
 | `just logs` | Follow the local logs | Change anything |
 | `just test [args]` | The tests, run the way CI runs them | Differ from CI |
-| `just format` | Format the code | Only report |
-| `just lint` | Report style and static-analysis problems | Change files |
+| `just format [path…]` | Format the code, or only the paths given | Only report |
+| `just lint [path…]` | Report style and static-analysis problems, in the code or the paths given | Change files |
 | `just check` | The same checks CI runs before a deploy | Skip a check CI runs |
 | `just build` | Build everything for production locally. `just build front` builds the front-end assets only (styles, scripts, images). Never the deploy package: that's `just deploy build` | Publish anything |
-| `just console` | An interactive session inside the local app | Connect to a deployed app |
+| `just console [part]` | An interactive session inside the local app. `just console db` opens the local database's client, `just console cache` the local cache's | Connect to a deployed app |
 | `just shell` | A shell inside the local environment. Alias: `just ssh` (the only alias) | Connect to a server |
 
 In a project with no services to run (a package manager alone), `start` runs the dev server, and `stop` and `restart` may be left out.
+
+- **`start` and `stop` cover every local service the project needs,** a separate test stack included. `stop` says what it leaves running on purpose (shared services, other projects).
+- **`restart` says whether it rebuilds** services whose build definition changed, or only restarts them.
+- **`test` checks that what it needs is running,** a test database included, and fails with a clear message when something is missing.
+- **Paths for `format` and `lint`** are relative to the repository root. `format` makes sure the running environment sees what it wrote. Hooks get the paths and may ignore them. With paths, `lint` still runs the whole-project checks its hooks add.
+- **Scripts a framework ships** (a package manager's `setup` or `dev` script) stay where they are. A recipe may call one from inside its script when it does the same job, but never both that script and the recipe's own steps for the same job.
+
+### Several apps in one repository
+
+One justfile at the root still covers them all. Settings list them:
+
+- **`APPS`:** apps, each with its own test, lint and format commands, where they run (the local environment or the host; for local recipes only), the host runtime version and tools it needs. The commands run from the repository root; the app's folder is for `--only` paths and `doctor`. An empty command means the app has none. Deploys stay per app, in the project's own scripts.
+- **App names** are lower case words with dashes; settings keys use them in upper case with underscores, and two names that map to the same key are refused.
+- **`PACKAGES`:** library folders, for `test`, `lint` and `security` only. A listed folder that is missing (on a fresh clone, in CI) is skipped without a message.
+- **A bare recipe covers everything; `--only <name>` narrows it** to one app or package.
+- **A nested repository that is cloned on its own** gets its own justfile. A parent may call its local recipes, never its remote groups (`deploy`, `infra`, `edge`, `servers`, `publish`, `upload`).
 
 ## Development watchers
 
@@ -158,10 +174,29 @@ Work beyond the everyday comes in groups, named after the job.
 | `edge` | CDN settings, edge functions and workers, static sites | `just edge prod purge` |
 | `servers` | The machines themselves: commands, updates, reboots, logs | `just servers reboot web-3` |
 | `db` | Local database work beyond `reset` | `just db migrate`, `just db seed` |
+| `queue` | Local queue work: jobs waiting and failed, and the workers | `just queue status`, `just queue reload` |
 | `deps` | Dependency upgrades (never part of `update`) | `just deps outdated`, `just deps upgrade` |
 | `release` | Release packages, versions and tags | `just release`, `just release tag 1.4.0` |
 
 A project adds a group only when it has three or more related recipes; otherwise it adds a single recipe.
+
+### Queue recipes
+
+The `queue` group is local only. A queue on an environment is reached through `just deploy <env> run "<command>"`, with its confirmation rules.
+
+| Recipe | Meaning | Asks first |
+| --- | --- | --- |
+| `just queue status` | Jobs waiting on each queue, failed jobs, and whether the workers run | Never |
+| `just queue failed` | List failed jobs: id, class, queue and time only, never payloads or error messages | Never |
+| `just queue retry <id>` | Put one failed job back on its queue | Never |
+| `just queue retry all` | Put every failed job back | Always |
+| `just queue clear [<queue>]` | Delete the jobs waiting on that queue, or on every queue. Failed jobs stay | Always |
+| `just queue clear --failed` | Delete the failed jobs | Always |
+| `just queue reload` | Restart the workers so they load new code, letting running jobs finish. The scheduler is left alone | Never |
+| `just queue watch` | Run the workers in the foreground on every queue the project uses | Never |
+
+- **The queues come from the project's own queue configuration** when it lists them (a queue dashboard's supervisors), else from settings, which must then list every queue. Each step prints the list and where it came from, and `clear` names the exact queues it empties.
+- **`watch` runs only when no background worker does;** otherwise it says how to stop that worker first.
 
 ## Deploy recipes
 
@@ -241,6 +276,7 @@ The `edge` group deploys what runs in front of the app: CDN settings, edge funct
 | `just edge <env> logs` | Follow the edge logs | Never |
 | `just edge <env> status` | Read-only checks: what's live, certificates, cache rules | Never |
 
+- **Targets may be zones as well as environments:** free names listed in settings, which ask like `prod`.
 - **One provider per environment is the norm.** A project with several edge parts names them in settings and picks one with `--only <name>`.
 - **`just deploy <env>` may run the edge step** when the project's settings say so; `just edge` is for changing the edge on its own.
 - **The edge always names its environment.** A bare provider deploy that defaults to production is the mistake this group exists to prevent.
@@ -265,6 +301,7 @@ The `servers` group works on the machines themselves, by host or by group as the
 - **The provider flag must match the inventory.** `--ec2` on a host the inventory lists elsewhere stops before anything happens. Provider names are flags, never part of a command name.
 - **Reboots and patches go one host at a time** by default. `--all-at-once "<reason>"` overrides it and asks again.
 - **Output shows inventory names only.** Addresses appear only with `--addresses`, which keeps them out of terminal logs and agent sessions.
+- **Masking:** a setting replaces inventory names, addresses and site names in the output with stable placeholders (`host-1`, `site-1`). It is on by default when the project declares `prod` private.
 
 ## Releases and publishing
 
@@ -274,6 +311,7 @@ A release is built once, then sent as is: `release` makes the package, `publish`
 | --- | --- | --- |
 | `just release` | Build the release package from the current tag, into a git-ignored `releases/` folder | Never |
 | `just release tag <version>` | Set the version, update the changelog and tag the commit | Never |
+| `just release check` | Build and test the package from the working tree into a temporary folder; no tag needed. It warns on uncommitted changes, and never tags, records a checksum or sends anything | Never |
 | `just publish <target>` | Send the built package to that public repository | Always, by the target's name |
 | `just upload <target>` | Copy the built package to that private storage | On first upload of a version; again to replace one |
 | `just publish <target> --dry-run` / `just upload <target> --dry-run` | Show what would be sent and where, sending nothing | Never |
@@ -281,6 +319,7 @@ A release is built once, then sent as is: `release` makes the package, `publish`
 - **Targets are named in the project's settings,** for example `wporg` for the WordPress plugin directory, `npm` for a package registry, or `dropbox` for a shared folder; credentials never sit in the justfile.
 - **Only the package built from a tag goes out,** with a clean working tree, and its checksum must match the one `just release` recorded.
 - **The package's version must match the tag.**
+- **Adopting `release`:** it refuses a commit with no tag, so a project that builds from its working tree today adds `just release tag` first, and uses `just release check` until then.
 - **`publish` refuses a version already published:** public repositories can't take a release back. **`upload` may replace a version** in private storage, and asks before it does.
 - **One command per target.** A project that sends to two places runs the command twice, so each asks and reports on its own.
 
@@ -321,11 +360,16 @@ The scrub list covers at least these kinds of data, wherever the project keeps t
 - **Options:** `--tables <list>` for part of the database; `--since <date>` or `--path <folder>` for part of the files.
 - **After `just pull`,** run `just update` for new dependencies and database changes; `pull` itself never installs anything.
 - **`just pull front`** reads the assets' source (repository and version) from the project's settings, never from the recipe. A project that always needs them runs it inside `just setup` and `just update`.
+- **Putting the assets in place is part of `pull front`,** including any rewrite, through a setting or a `pull.local` hook. When it overwrites tracked files, it refuses uncommitted changes first and lists the files it replaced.
 
 ## Project recipes
 
 A project adds its own recipes under group names of its own, and never reuses a shared name for something else.
 
+- **Its own steps inside a shared group** are allowed, named after the job and never reusing a shared step name: `just deploy <env> finish`, `just deps lock`, `just setup packages`.
+- **A switch** (a mode or a feature turned on and off remotely) is a project group named after the job, with no shared name: `just worker <env> mode shadow`. When the value lives in a committed file, the switch changes it one way only: edit the file and deploy. It prints the current value before asking. An emergency step asks once and nothing more.
+- **Access and locks** that span environments name the account, not an environment: `just access <account> grant [--for 1h]`, `revoke` and `lock`. `grant` always asks; `lock` is local and never asks.
+- **A recipe that uses an outside quota** (paid API calls, a rate-limited service) says so in its comment.
 - **Name the group after the job:** `store` (an app-store listing), `plugin` (a plugin release), `queue`, `lock`, `access`.
 - **Keep the order:** `just <group> <target> [command]`, or `just <group> <command>` when there is no target.
 - **An everyday recipe that needs a project step gets it inside,** keeping the shared meaning (an asset download goes inside `update`).
@@ -335,9 +379,9 @@ A project adds its own recipes under group names of its own, and never reuses a 
 | `deploy-worker` (production by default) | `just edge <env>` | Names the environment; asks on `prod` |
 | `secret-put NAME` | `just edge <env> secret <name>` | Same |
 | `link` (releases an app with no target) | `just store <app> link` | Names the app; asks first |
-| `queue:listen` | `just queue listen` | No colons in just |
+| `queue:listen` | `just queue watch` | No colons in just; the shared name |
 | `deploy-site1` … `deploy-site9` | `just plugin <target> upload` | One recipe; the target is an argument |
-| `temp-access` | `just access <env> grant` | Names the environment |
+| `temp-access` | `just access <account> grant` | Names what it grants access to |
 | `YES=1` | `CONFIRM=prod` | Names what it confirms |
 
 ## Recipes that change something remote

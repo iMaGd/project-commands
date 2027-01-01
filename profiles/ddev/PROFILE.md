@@ -1,6 +1,6 @@
 # DDEV profile
 
-Follows project-commands v0.10.0.
+Follows project-commands v0.11.0.
 
 Scripts for projects that run locally in [DDEV](https://ddev.readthedocs.io). The recipe names and their meanings are the ones in [SPEC.md](../../SPEC.md); only what runs underneath is filled in.
 
@@ -35,7 +35,7 @@ The scripts read the project type from `type:` in `.ddev/config.yaml`. A recipe 
 | `ENV_TEMPLATE` | `.env.example` | The file `just setup` copies to `.env` when there is none |
 | `DEV_PARTS` | Every local part that applies | What `just dev` runs with no parts named |
 | `FRONT_SCRIPTS` | `dev` | The `package.json` scripts the `front` part runs side by side |
-| `DEV_QUEUES` | `default` | The queues the `queue` part listens on, in order. Not used when the part runs Horizon |
+| `DEV_QUEUES` | `default` | The project's queues when Horizon doesn't run them, in order, as `connection:queue` pairs (`redis-long:exports`) or names on the default connection. It must list every queue: `just dev queue`, `just queue status`, `clear` and `watch` cover only these. `just dev queue` runs one listener per connection |
 | `STORE_DEV` | Empty | The command for the `store` part |
 | `STORE_CHECK` | Empty | A command that succeeds when the `store` part's command line is signed in; `just doctor` runs it |
 | `IGNORE_PLATFORM_REQS` | Empty | PHP requirements the project skips on purpose (`ext-imagick ext-intl`); `just doctor` leaves them out of its check |
@@ -59,13 +59,17 @@ The scripts read the project type from `type:` in `.ddev/config.yaml`. A recipe 
 
 `TEST_COMMAND` and `SEED_COMMAND` run on the host, from the DDEV project's folder: start them with `ddev artisan` or `ddev exec`, not a bare `php artisan`.
 
+## Several apps and packages
+
+`APPS` and `PACKAGES` in `scripts/settings.env` (see the template's comments) add apps and library folders to `test`, `lint` and `format` (apps) and `test`, `lint` and `security code` (packages). The DDEV project itself is `main` for `--only`. An app's commands run in DDEV from the DDEV project's root (its folder must then be inside it), or on the host from the repository root with `APP_<NAME>_RUNS=host`, where `APP_<NAME>_NODE` sets the Node major version it needs. `RUNS` covers the local recipes only. An empty `APP_<NAME>_TEST`, `LINT` or `FORMAT` means none. `APP_<NAME>_TOOLS` lists commands the app needs, with optional version floors (`python3>=3.8 jq`), checked on the host or in DDEV. `just doctor` checks the folders, tools and Node versions, and refuses app names that map to the same settings key. A package folder that is missing is skipped without a message. A package's own `composer test` or `lint` script runs only when it has its own `vendor/`; a path package tested from the app's suite is otherwise skipped, unless it has a `phpunit.xml` for the project's runner.
+
 ## Hooks
 
 A hook is the project's own script in `scripts/`, so it keeps its steps without editing the profile's scripts, and a newer profile version copies over cleanly.
 
 - **`scripts/<recipe>.before`** runs first, **`scripts/<recipe>.local`** runs last when the recipe passed (it is the "after" hook; the name stays from earlier versions), and **`scripts/<recipe>.always`** runs when the recipe ends, passed or failed, even on Ctrl-C. `.always` gets the recipe's exit status as `$1` and `RECIPE_STATUS`, and the recipe keeps that status. Use it to undo what `.before` did (files moved aside for the tests, for example).
 - **Environment:** hooks get the recipe's arguments, run from the DDEV project's folder, and see the settings, `SCRIPTS_DIR` and `REPO_ROOT` (where the justfile is). They may run host tools; list them in `HOST_TOOLS` so `just doctor` checks them. A hook must be executable. A hook can use the profile's helpers: `source "$SCRIPTS_DIR/lib/ddev.sh"`, then for example `ensure_ssh`.
-- **Which recipes:** `setup`, `update`, `reset`, `start`, `stop`, `test`, `format`, `lint`, `check`, `build`, `clear`, `optimize`, `db`, `deps`, `security` and `release`. The watchers (`dev`), `logs`, `console` and `shell` have none.
+- **Which recipes:** `setup`, `update`, `reset`, `start`, `stop`, `test`, `format`, `lint`, `check`, `build`, `clear`, `optimize`, `db`, `deps`, `security`, `release` and `queue` (every step but `watch`). The watchers (`dev`, `queue watch`), `logs`, `console` and `shell` have none.
 - **Where `.before` runs:** in `setup`, after the settings template is copied to `.env` and the SSH keys are loaded, before anything is installed; in `update`, after the SSH keys, before anything is installed; in `reset`, after the confirmation, before the daemons stop and the snapshot.
 - **`check` runs each check's own hooks** (`lint`, `security`, `test`, `build`), so don't repeat their setup in `check.before`. Static checks of the project's own (an audit command) fit best in `lint.local`, so both `just lint` and `just check` run them.
 - **With Mutagen,** `test`, `check`, `build` and `format` sync files again after their `.local` and `.always` hooks, so the container and the host see what the hooks changed.
@@ -93,17 +97,20 @@ When the DDEV project lives in a subfolder (with other tools at the repository r
 
 | Recipe | Runs |
 | --- | --- |
-| `just start` / `stop` / `restart` | `ddev start`, `ddev stop` |
+| `just start` / `stop` / `restart` | `ddev start`, `ddev stop`. `stop` says what it leaves running: other DDEV projects and DDEV's shared router. `restart` rebuilds: `ddev start` rebuilds the containers, so a changed `.ddev/` build definition takes effect. A separate stack the project needs (a test stack outside DDEV) starts and stops in `start.local` and `stop.local` |
 | `just shell` | `ddev ssh` |
 | `just logs` | The web container's log: `ddev logs --follow --tail 20` |
 | `just setup` / `update` | `ddev start` when stopped; `ddev auth ssh` when Composer needs SSH keys and none is loaded; `composer install`; the front end's install when it has a lock file; then the hook |
 | `just build [front]` | The front end's `build` script; with Mutagen, files are synced before and after, so the host has the built files. Never the deploy package |
-| `just format` | With Mutagen, files are synced before and after, so the formatter sees the latest edits and the host its fixes |
+| `just format [path…] [--only <name>]` | With Mutagen, files are synced before and after, so the formatter sees the latest edits and the host its fixes. Paths are relative to the repository root and go to the DDEV project (`main`), or with `--only` to that app; an app gets them relative to its folder. Without paths, each app's `APP_<NAME>_FORMAT` runs too |
+| `just lint [path…] [--only <name>]` | Paths as for `format`. Without paths, each app's `APP_<NAME>_LINT` runs, and each package's `composer lint` script, else Pint in test mode on its folder (Laravel) and PHPStan with its own `phpstan.neon`. The hooks run either way, and get the paths |
+| `just console db` / `cache` | `ddev mysql` or `ddev psql`; `redis-cli` in the `redis` service |
 | `just db import <file>` | A snapshot, then `ddev import-db` |
 | `just deps outdated` / `upgrade` | `composer outdated --direct` and the front end's `outdated`; `composer update` and the front end's update. `upgrade` refuses while `composer.local.json` is present, because `composer update` would write its local package paths into `composer.lock` |
 | `just security [deps]` | `composer audit` and the front end's audit |
 | `just check` | `lint`, `security` (its pattern scans report only), `test`, then `build` when there is a front end; `check.before` and `check.local` add the project's own checks |
-| `just test [args]` | `TEST_COMMAND` when set; with Mutagen, files synced first and after the hooks. A failed sync fails `test`, `check`, `build` and `format` |
+| `just test [--only <name>] [args]` | Fails when the DDEV project isn't running. `TEST_COMMAND` when set; with Mutagen, files synced first and after the hooks. A failed sync fails `test`, `check`, `build` and `format`. Then each app's `APP_<NAME>_TEST`, and each package's `composer test` script, else its own Pest or PHPUnit, else the project's runner with its `phpunit.xml`. The arguments go to the DDEV project (`main`), or with `--only` to the one named |
+| `just release check` | The release build from the working tree, with no tag needed (the version is `check` when there's none), into a temporary folder in `RELEASE_DIR`; the zip is tested, then deleted. Uncommitted changes are a warning. No hooks run, and nothing is tagged, recorded or sent. `RELEASE_COMMAND` must write `$RELEASE_PACKAGE` and honour `RELEASE_DIR`: a build that writes elsewhere in the real `RELEASE_DIR` fails the check, since one with a fixed output path would overwrite real releases |
 | `just update` | Also, after the hook, restarts every DDEV daemon (`web_extra_daemons`), not only workers, so each loads the new code. A Horizon daemon gets `horizon:terminate`, which lets running jobs finish before DDEV starts it again; every other daemon is restarted by name. A daemon that fails to restart is reported and never stops `update`. With Mutagen, files are synced at the start and again before the restart |
 | `just pull` | `git pull --ff-only` |
 | `just dev front` | Each script in `FRONT_SCRIPTS` |
@@ -120,7 +127,7 @@ The front end's package manager comes from `packageManager` in `package.json`, e
 | `just setup [--no-seed]` | Also: `.env` from `ENV_TEMPLATE` when missing, and a key when `APP_KEY` is empty; migrations, with seeding (`SEED_COMMAND`, else `artisan db:seed`) on the first run only, unless `--no-seed`. A first run means the migrations table doesn't exist; when the database can't be reached, `setup` stops instead of guessing; the storage link, replaced if stale; Filament's assets, and Horizon's when the project publishes them and the installed Horizon still has `horizon:publish` (a failure there is only a warning). `PUBLISH_ASSETS=no` skips this. A project that commits Filament's published files sees them change after an upgrade, as expected |
 | `just update` | Also: `artisan migrate`, `artisan optimize:clear`, and the package assets as in `setup` |
 | `just reset` | Asks, naming the database type and saying that data entered by hand goes too; stops the DDEV daemons (Horizon after `horizon:terminate`); then `artisan migrate:fresh`, the seeding (`SEED_COMMAND`, else `artisan db:seed`), Redis emptied when the project has a `redis` service, `artisan optimize:clear`, the storage link; starts the daemons again, even when a step failed |
-| `just test [args]` | `artisan test`, unless `TEST_COMMAND` is set |
+| `just test [args]` | `artisan test`, unless `TEST_COMMAND` is set. First it checks the database `phpunit.xml` names (MySQL, MariaDB or PostgreSQL) exists, and stops with a message when it doesn't |
 | `just format` | Pint |
 | `just lint` | Pint in test mode, then PHPStan when it is installed |
 | `just console` | `artisan tinker` |
@@ -130,6 +137,12 @@ The front end's package manager comes from `packageManager` in `package.json`, e
 | `just logs` | The app's log: `artisan pail` when Pail is installed, else `storage/logs/laravel.log` followed |
 | `just dev logs` | The app's log, and the web container's log beside it, which carries the DDEV daemons' output |
 | `just dev queue` | Horizon when it is installed, the app's queue connection is `redis` and `config/horizon.php` has a block for the app's environment (or `'*'`): `artisan horizon:listen`, which restarts on code changes, when Chokidar is installed; else `artisan horizon`, with a warning that it won't reload. Otherwise `artisan queue:listen` on `DEV_QUEUES`. Refused when a queue worker already runs as a DDEV daemon |
+| `just queue status` | `artisan queue:monitor` on the queues, the number of failed jobs, and whether the worker daemons run. The queues: when Horizon runs them (as for `just dev queue`), its supervisors for the app's environment, merged with its defaults; else `DEV_QUEUES`, which must then list every queue. Every step prints the list and its source |
+| `just queue failed` | `artisan queue:failed`: time, id, connection, queue and class |
+| `just queue retry <id>` / `all` | `artisan queue:retry`; `all` asks (`CONFIRM=retry-all`) |
+| `just queue clear [<queue>]` / `--failed` | `artisan queue:clear` on that queue or each one in the list; `artisan queue:flush` for failed jobs. Each asks, naming the exact queues (`CONFIRM=clear`, `CONFIRM=clear-failed`) |
+| `just queue reload` | Horizon run by a daemon: `artisan horizon:terminate`, then DDEV starts it again. Other worker daemons: `artisan queue:restart`, so each finishes its job and supervisord starts it again. The scheduler is left alone |
+| `just queue watch` | As `just dev queue`. Refused, naming the command that stops it, when a worker already runs as a DDEV daemon |
 | `just dev schedule` | `artisan schedule:work`. Refused when the scheduler already runs as a DDEV daemon |
 | `just security code` | A scan for risky patterns: raw SQL built from a variable, shell commands or `eval` with a variable, `unserialize`, mass assignment from all input, mass-assignment protection turned off, unescaped Blade output, weak hashes |
 | `just security config` | Committed settings files, a key in `.env.example`, debug on by default, session cookies readable by scripts, sent without HTTPS or sent cross-site, nothing forcing HTTPS |
@@ -160,7 +173,7 @@ Not covered: Bedrock (`type: wp-bedrock`), and a theme repository.
 | `just logs` | `wp-content/debug.log` followed |
 | `just security code` | A scan of the project's own code: `$wpdb` queries built from a variable without `$wpdb->prepare()`, request data printed as is, request data stored (`update_option`, post meta, `$wpdb->insert`) with no `sanitize_` or `absint` on the line, shell commands or `eval` with a variable, `unserialize`, `extract`, TLS verification turned off, weak hashes. `phpcs` with the WordPress standard finds more (nonces, sanitising, escaping) |
 | `just security config` | In a site repository, committed settings files (`wp-config*.php`, leaving out core's sample and the files DDEV writes): passwords and keys in them, debug turned on, no `DISALLOW_FILE_EDIT`. A plugin repository holds no site settings |
-| `just release` | From a tag that matches the plugin's `Version` (the tag alone outside a plugin), with a clean working tree. `RELEASE_COMMAND` builds the package when set; otherwise a plugin repository is packed from its tracked files into `<folder>/` inside the zip, leaving out what `.distignore` lists. Ignored and untracked files never go in. Then `unzip -t` and a SHA-256 checksum beside the zip. `just release tag` stays the project's own |
+| `just release` | From a tag that matches the plugin's `Version` (the tag alone outside a plugin), with a clean working tree. `RELEASE_COMMAND` builds the package when set, after checking that no file git ignores lies in the sources it packs (`RELEASE_SOURCES`, else every tracked top-level folder but `.ddev/`); otherwise a plugin repository is packed from its tracked files into `<folder>/` inside the zip, leaving out what `.distignore` lists. Ignored and untracked files never go in. Then `unzip -t` and a SHA-256 checksum beside the zip. `just release tag` stays the project's own |
 
 `optimize` and `db migrate`/`seed` have no WordPress section.
 

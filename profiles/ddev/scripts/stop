@@ -7,5 +7,6 @@ require_project
 run_hook stop before "$@"
 
 ddev stop
+echo "Stopped $(project_name). Left running on purpose: other DDEV projects and DDEV's shared router. A separate stack this project needs stops in scripts/stop.local."
 
 run_hook stop after "$@"

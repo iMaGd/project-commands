@@ -43,11 +43,11 @@ just reset                rebuild the local database and demo data (asks)
 just start | stop | restart
 just logs                 follow the local logs
 just test [args]          the tests, the way CI runs them
-just format               fix formatting
-just lint                 report problems, change nothing
+just format [path…]       fix formatting
+just lint [path…]         report problems, change nothing
 just check                every check CI runs before a deploy
 just build [front]        production build locally
-just console              interactive session in the app
+just console [db|cache]   interactive session in the app, or its database or cache
 just shell                shell in the local environment (alias: just ssh)
 ```
 
@@ -99,6 +99,7 @@ just servers diagnose <target>
 
 ```
 just release                 build the release package from the current tag
+just release check           try the build from the working tree, keep nothing
 just release tag <version>   set the version and tag
 just publish <target>        send to a public repository (wporg, npm…)
 just upload <target>         copy to private storage (dropbox…)
@@ -108,6 +109,7 @@ just upload <target>         copy to private storage (dropbox…)
 
 ```
 just db migrate | seed
+just queue status | failed | retry <id>|all | clear [<queue>|--failed] | reload | watch
 just deps outdated | upgrade
 ```
 
@@ -131,7 +133,10 @@ A profile fills in the scripts for one local stack. The recipe names never chang
 
 - **Copy once, then own it.** just can't import a file from a URL, and a copied justfile works on a fresh clone before anything is installed.
 - **Settings live in `scripts/settings.env`,** committed and free of secrets and hosts. `scripts/settings.local.env` overrides it on one machine; merge `templates/.gitignore` into yours so it, and the `releases/`, `dumps/` and `reports/` folders, stay out of git.
-- **Say which version you follow** in the comment at the top of your justfile: `# Follows project-commands v0.10.0`.
+- **Scripts your framework ships** (a package manager's `setup` or `dev` script) stay. A recipe may call one when it does the same job, never alongside its own steps for that job.
+- **`just release` needs a tag.** A project that builds from its working tree today adds `just release tag` first, and uses `just release check` until then.
+- **Several apps in one repository** are listed in settings (`APPS`, `PACKAGES`); bare recipes cover them all and `--only <name>` picks one.
+- **Say which version you follow** in the comment at the top of your justfile: `# Follows project-commands v0.11.0`.
 - **Point your agents at it.** Add a line to your `AGENTS.md` or `CLAUDE.md` linking to the version of `SPEC.md` you follow.
 - **Keep it out of production.** The justfile and `scripts/` are development tools: leave them out of your deploy package (for example with `export-ignore` in `.gitattributes`).
 

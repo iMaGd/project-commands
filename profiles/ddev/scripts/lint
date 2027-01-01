@@ -1,27 +1,72 @@
 #!/usr/bin/env bash
-# just lint, DDEV profile: report problems and change nothing.
+# just lint [path…] [--only <name>], DDEV profile: report problems and change nothing, in the DDEV
+# project ("main"), each app in APPS and each package in PACKAGES, or in the paths given (relative
+# to the repository root; they go to main, or with --only to that app). Hooks get the arguments,
+# and the whole-project checks they add still run when paths are given.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
+parse_only "$@"
 run_hook lint before "$@"
 
-case "$(project_type)" in
-    laravel)
-        ddev exec vendor/bin/pint --test
-        if [ -x vendor/bin/phpstan ]; then ddev exec vendor/bin/phpstan analyse --no-progress; fi
-        ;;
-    craftcms)
-        [ -x vendor/bin/ecs ] || { echo "No vendor/bin/ecs: composer require --dev craftcms/ecs, with an ecs.php." >&2; exit 1; }
-        ddev exec vendor/bin/ecs check
-        if [ -x vendor/bin/phpstan ]; then ddev exec vendor/bin/phpstan analyse --no-progress; fi
-        ;;
-    wordpress)
-        [ -x vendor/bin/phpcs ] || { echo "No vendor/bin/phpcs: composer require --dev wp-coding-standards/wpcs, with a phpcs.xml.dist." >&2; exit 1; }
-        ddev exec vendor/bin/phpcs $(wp_phpcs_args)
-        if [ -x vendor/bin/phpstan ]; then ddev exec vendor/bin/phpstan analyse --no-progress; fi
-        ;;
-    *) not_covered lint ;;
-esac
+main_lint() {
+    local args
+    case "$(project_type)" in
+        laravel)
+            ddev exec vendor/bin/pint --test "$@"
+            if [ -x vendor/bin/phpstan ]; then ddev exec vendor/bin/phpstan analyse --no-progress "$@"; fi
+            ;;
+        craftcms)
+            [ -x vendor/bin/ecs ] || { echo "No vendor/bin/ecs: composer require --dev craftcms/ecs, with an ecs.php." >&2; exit 1; }
+            ddev exec vendor/bin/ecs check "$@"
+            if [ -x vendor/bin/phpstan ]; then ddev exec vendor/bin/phpstan analyse --no-progress "$@"; fi
+            ;;
+        wordpress)
+            [ -x vendor/bin/phpcs ] || { echo "No vendor/bin/phpcs: composer require --dev wp-coding-standards/wpcs, with a phpcs.xml.dist." >&2; exit 1; }
+            args=$(wp_phpcs_args)
+            [ "$#" -eq 0 ] || args="${args% .}"
+            ddev exec vendor/bin/phpcs $args "$@"
+            if [ -x vendor/bin/phpstan ]; then ddev exec vendor/bin/phpstan analyse --no-progress "$@"; fi
+            ;;
+        *) not_covered lint ;;
+    esac
+}
+
+# A package: its composer lint script when it has its own vendor/, else the project's Pint (Laravel) on its folder and
+# PHPStan with the package's own configuration when it has one.
+package_lint() {
+    local pkg="$1" dir="$2" config
+    echo "== $pkg (lint)"
+    if [ -d "$dir/vendor" ] && package_has_script "$dir" lint; then ddev exec -d "/var/www/html/$dir" "composer lint" </dev/null; return; fi
+    [ "$(project_type)" = "laravel" ] && [ -x vendor/bin/pint ] && ddev exec vendor/bin/pint --test "$dir"
+    for config in "$dir/phpstan.neon" "$dir/phpstan.neon.dist"; do
+        [ -f "$config" ] && [ -x vendor/bin/phpstan ] || continue
+        ddev exec vendor/bin/phpstan analyse --no-progress -c "$config"
+        break
+    done
+}
+
+if wants main; then
+    if [ -z "$ONLY" ] || [ "$ONLY" = "main" ]; then read_paths; else PATHS=(); fi
+    main_lint "${PATHS[@]+"${PATHS[@]}"}"
+fi
+for app in $APPS; do
+    wants "$app" || continue
+    if [ -n "$ONLY" ]; then
+        list=$(app_paths "$app") || exit 1
+        paths=(); while IFS= read -r line; do [ -n "$line" ] && paths+=("$line"); done <<< "$list"
+        run_app "$app" lint "${paths[@]+"${paths[@]}"}"
+    elif [ "${#ARGS[@]}" -eq 0 ]; then
+        run_app "$app" lint
+    fi
+done
+if [ "${#ARGS[@]}" -eq 0 ]; then
+    for pkg in $PACKAGES; do
+        wants "$pkg" || continue
+        dir=$(package_dir "$pkg") || continue
+        package_lint "$pkg" "$dir"
+    done
+fi
 
 run_hook lint after "$@"
