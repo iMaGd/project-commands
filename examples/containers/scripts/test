@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# just test [args], run the way CI runs it (same database engine as CI).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+docker compose exec -e DB_CONNECTION=pgsql app php artisan test "$@"

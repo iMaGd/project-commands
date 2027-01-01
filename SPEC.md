@@ -1,0 +1,293 @@
+# Project commands
+
+Version 0.1.0 (draft)
+
+Every project names its [`just`](https://just.systems) recipes the same way, whatever runs underneath, so anyone moving between projects types the same words.
+
+- **Names say what, never how.** A recipe is named after the job (`test`, `deploy`), never after the tool that does it (Docker, a container tool, npm, a framework's command line, an infrastructure tool).
+- **Any stack.** A project may run in containers, in a local virtual machine, or with a package manager alone. The names stay the same; only the recipe bodies differ.
+- **Thin recipes.** A recipe calls a script; the script holds the logic, prompts and refusals. CI calls the scripts directly and never needs just.
+- **Sources.** just's manual, GitHub's "Scripts to Rule Them All" (`setup`, `update`, `test`, `console`), and common habits in Rails, Laravel and Node projects.
+
+## The naming rules
+
+1. **Verbs, lowercase, dashes only.** `env-setup`, `queue-listen`. No `:`, `_` or capitals.
+2. **No tool names in recipe or group names.** `start`, not `docker-up`; `infra`, not `terraform`.
+3. **One order everywhere: target first, then the step.** `<group> <target> [command] [options]`, for example `just deploy stage` and `just deploy stage rollback`. Leaving out the command runs the group's main job.
+4. **The target is an argument, never part of the name.** No `deploy-prod`.
+5. **No default target** for a recipe that changes something remote. Leaving it out is an error.
+6. **Short, fixed environment names:** `stage`, `preprod`, `prod`. Long forms such as `production` are refused with "did you mean prod?", never accepted as aliases. Local work has no environment name: the everyday recipes are local by definition.
+7. **One name per command; aliases only where this spec lists them.** `start`, not both `start` and `up`.
+8. **A shared name means the same thing in every project.** A project that needs an extra step puts it inside that recipe.
+9. **Options are real flags after the words:** `--force "<reason>"`, `--to <release>`. A flag that skips a safety step takes a reason.
+10. **A bare `just` lists the recipes** and never runs anything.
+
+## How recipes are written
+
+- **One `justfile` at the repository root.** If the app lives in a subfolder, the root recipes change into it.
+- **A comment line above every public recipe,** starting with a verb. `just --list` shows it as the recipe's help.
+- **`set positional-arguments`** at the top, and arguments passed on as `"$@"`, so text with spaces is never split again.
+- **Arguments are lowercase words:** `env`, `command`, `release`. Optional lists are `*args`; required lists are `+args`.
+- **A group is one recipe that takes its target and step as arguments** and hands them to one script: `deploy +args` runs `./scripts/deploy "$@"`. just's modules can't be used for groups, because a module needs a recipe name straight after the group (`just deploy plan`), which breaks the target-first order.
+- **Helpers start with `_`** (`_require-local`), so `just --list` hides them.
+- **Every recipe lives in the root justfile,** so it works on a fresh clone before anything is installed.
+- **No `[confirm]` as a safety guard:** `--yes` skips it. The script asks for the target's name instead.
+- **No secrets, hosts or addresses in the justfile.** They come from each environment's settings.
+
+```just
+set positional-arguments
+
+# Run the tests the way CI runs them
+test *args:
+    ./scripts/test "$@"
+
+# Rebuild the local database and demo data (asks first)
+reset:
+    ./scripts/reset
+
+# Deploy: just deploy <env> [step]
+deploy +args:
+    ./scripts/deploy "$@"
+```
+
+## Everyday recipes
+
+Every project has these names, with no group. They act on the local machine only.
+
+| Recipe | Meaning | Must never |
+| --- | --- | --- |
+| `just` | List every recipe with its comment | Run anything |
+| `just doctor` | Check this machine: tool versions, services running, access to private packages, local settings present | Change anything |
+| `just setup` | First run after cloning: install locked dependencies, create missing local settings, prepare the database, add demo data | Overwrite settings, keys or data on a second run |
+| `just update` | After a pull or branch switch: locked dependencies and pending database changes | Run git or upgrade dependencies |
+| `just reset` | Rebuild the local database and demo data from scratch | Run without asking, or anywhere but locally |
+| `just start` | Start the local environment (services, dev server) | Touch other projects |
+| `just stop` | Stop the local environment | Touch other projects |
+| `just restart` | Stop, then start | Touch other projects |
+| `just logs` | Follow the local logs | Change anything |
+| `just test [args]` | The tests, run the way CI runs them | Differ from CI |
+| `just format` | Format the code | Only report |
+| `just lint` | Report style and static-analysis problems | Change files |
+| `just check` | Every check CI runs before a deploy, in the same order | Skip a check CI runs |
+| `just build` | Build everything for production locally. `just build front` builds the front-end assets only (styles, scripts, images) | Publish anything |
+| `just console` | An interactive session inside the local app | Connect to a deployed app |
+| `just shell` | A shell inside the local environment. Alias: `just ssh` (the only alias) | Connect to a server |
+
+In a project with no services to run (a package manager alone), `start` runs the dev server, and `stop` and `restart` may be left out.
+
+## Development watchers
+
+`just dev` runs everything that watches for changes during development, together in one terminal. `just start` brings the services up in the background; `just dev` runs the watchers in the foreground on top of them.
+
+| Recipe | Meaning |
+| --- | --- |
+| `just dev` | Run every watcher the project lists, side by side; each output line starts with its part's name; Ctrl-C stops them all |
+| `just dev <part> [<part> …]` | Run only the named watchers |
+
+The project names its parts in settings. Common ones:
+
+| Part | What it watches |
+| --- | --- |
+| `front` | Front-end assets: rebuilt on every change until stopped |
+| `store` | An app-store platform's dev session: the tunnel, extensions and live preview |
+| `queue` | A queue worker that restarts when the code changes |
+| `schedule` | The scheduler, running due tasks every minute |
+| `logs` | The app's log, followed |
+
+- **`just dev` starts the services first** if they aren't running, and leaves nothing running after Ctrl-C.
+- **If one watcher stops with an error, `just dev` says which** and stops the rest, so a dead watcher never goes unnoticed.
+- **A watcher that changes remote settings** (a platform dev session updating an app's URLs) uses a development app only, named in settings, and never the production app's settings.
+- **A part that runs outside the local environment** (a platform's own command line on the host) is checked by `just doctor`: installed, right version, signed in.
+
+## Caches
+
+Two words cover caches: `clear` empties them, `optimize` builds them the way production does.
+
+| Recipe | Meaning | Asks first |
+| --- | --- | --- |
+| `just clear` | Clear every local cache: data, config, routes, views and compiled files | Never |
+| `just clear <part>` | Clear one part: `cache`, `config`, `routes` or `views` | Never |
+| `just optimize` | Build the config, route and view caches locally, as production does | Never |
+| `just clear <env> [part]` | Clear the caches on an environment | On `prod` |
+
+- **`optimize` is for checking production behaviour locally;** `just clear` undoes it. Day-to-day local work runs uncached.
+- **Deploys optimize by themselves,** so there is no `just optimize <env>`.
+- **Part names are fixed** and never clash with environment names, so `just clear routes` and `just clear stage` read unambiguously.
+
+## Security checks
+
+`just security` runs every static security check on the code in the repository, without running the app or reaching any environment.
+
+| Recipe | Meaning | Asks first |
+| --- | --- | --- |
+| `just security` | Run all static security checks and report | Never |
+| `just security code` | Scan the code for risky patterns (injection, unsafe input handling, weak crypto) | Never |
+| `just security secrets` | Find keys, passwords and tokens committed to the repository, history included | Never |
+| `just security deps` | Check the locked dependencies against known vulnerabilities | Never |
+| `just security config` | Check the app's own security settings (debug off, secure cookies, headers) | Never |
+
+- **Report only:** it never changes files. A finding that is accepted on purpose is marked in the code with a reason, never silenced in the recipe.
+- **`just check` includes it,** and CI runs the same scripts, so a finding stops a deploy the same way locally and in CI.
+- **Output is a short list:** severity, file and line, and what to do. `--json` writes a machine-readable report.
+
+## Shared groups
+
+Work beyond the everyday comes in groups, named after the job.
+
+| Group | Covers | Example |
+| --- | --- | --- |
+| `deploy` | Releases to an environment, rollbacks, settings, commands on the deployed app | `just deploy stage plan` |
+| `infra` | The cloud or server resources an environment runs on | `just infra stage plan` |
+| `edge` | CDN settings, edge functions and workers, static sites | `just edge prod purge` |
+| `db` | Local database work beyond `reset` | `just db migrate`, `just db seed` |
+| `deps` | Dependency upgrades (never part of `update`) | `just deps outdated`, `just deps upgrade` |
+| `release` | Release packages, versions and tags | `just release`, `just release tag 1.4.0` |
+
+A project adds a group only when it has three or more related recipes; otherwise it adds a single recipe.
+
+## Deploy recipes
+
+One `deploy` group covers every kind of hosting (servers, containers, serverless). The environment comes first and the step second, so the everyday deploy is just the environment: `just deploy stage`.
+
+| Recipe | Meaning | Asks first |
+| --- | --- | --- |
+| `just deploy <env>` | The everyday deploy: checks, build, release | On `prod` |
+| `just deploy <env> plan` | Show every step; change nothing | Never |
+| `just deploy <env> rollback [--to <release>]` | Switch back to an earlier release | Everywhere |
+| `just deploy <env> releases` | List the releases and which one is live | Never |
+| `just deploy <env> env-setup` | Write the environment's settings and secrets, asking for each value | On `prod` |
+| `just deploy <env> env` | Apply changed settings | On `prod` |
+| `just deploy <env> run "<command>"` | One command on the deployed app (a migration, a one-off task) | On `prod` |
+| `just deploy <env> logs` | Follow the deployed app's logs | Never |
+| `just deploy <env> status` | Read-only health checks | Never |
+| `just deploy <env> backup` | Back up the data and settings | Never |
+| `just deploy <env> restore-test` | Restore the latest backup somewhere throwaway, to prove it works | Never |
+| `just deploy build` | Build the deploy package only (no environment) | Never |
+
+Options: `--force "<reason>"` and `--break-lock "<reason>"` ask on every environment. Environment names come from a fixed list, so `build` is never mistaken for one.
+
+## Infra recipes
+
+The `infra` group changes the resources an environment runs on. Changes go in two steps: save a plan, review it, apply exactly that plan.
+
+| Recipe | Meaning | Asks first |
+| --- | --- | --- |
+| `just infra <target> init` | Prepare the tool for that target | Never |
+| `just infra <target> plan [options]` | Save a plan of the changes | Never |
+| `just infra <target> apply` | Apply only the saved plan; refuse a missing, old or changed one | On `prod` and account-wide targets |
+| `just infra <target> output` | Show the values the resources expose | Never |
+| `just infra <target> validate` | Check the configuration | Never |
+| `just infra <target> raw <args>` | Anything else (destroy, state changes, imports) | On `prod` and account-wide targets |
+
+Targets are environments, plus account-wide ones such as `shared` or `backup`. Saved plans are kept out of git, because a plan can hold secret values.
+
+## Edge recipes
+
+The `edge` group deploys what runs in front of the app: CDN settings, edge functions and workers, static sites. The provider (for example CloudFront or Cloudflare) comes from the environment's settings, so the words are the same on every provider.
+
+| Recipe | Meaning | Asks first |
+| --- | --- | --- |
+| `just edge <env>` | Deploy the edge code and settings to that environment | On `prod` |
+| `just edge <env> plan` | Show what would change; change nothing | Never |
+| `just edge <env> rollback [--to <version>]` | Switch back to an earlier edge version | Everywhere |
+| `just edge <env> purge [path]` | Empty the CDN cache, all of it or one path | On `prod` |
+| `just edge <env> secret <name>` | Set or replace one edge secret, asking for its value | On `prod` |
+| `just edge <env> logs` | Follow the edge logs | Never |
+| `just edge <env> status` | Read-only checks: what's live, certificates, cache rules | Never |
+
+- **One provider per environment is the norm.** A project with several edge parts names them in settings and picks one with `--only <name>`.
+- **`just deploy <env>` may run the edge step** when the project's settings say so; `just edge` is for changing the edge on its own.
+- **The edge always names its environment.** A bare provider deploy that defaults to production is the mistake this group exists to prevent.
+
+## Releases and publishing
+
+A release is built once, then sent as is: `release` makes the package, `publish` sends it to a public repository (a plugin directory, a package registry, an app store), and `upload` copies it to private storage (a shared drive, a storage bucket).
+
+| Recipe | Meaning | Asks first |
+| --- | --- | --- |
+| `just release` | Build the release package from the current tag, into a git-ignored `releases/` folder | Never |
+| `just release tag <version>` | Set the version, update the changelog and tag the commit | Never |
+| `just publish <target>` | Send the built package to that public repository | Always, by the target's name |
+| `just upload <target>` | Copy the built package to that private storage | On first upload of a version; again to replace one |
+| `just publish <target> --dry-run` / `just upload <target> --dry-run` | Show what would be sent and where, sending nothing | Never |
+
+- **Targets are named in the project's settings,** for example `wporg` for the WordPress plugin directory, `npm` for a package registry, or `dropbox` for a shared folder; credentials never sit in the justfile.
+- **Only the package built from a tag goes out,** with a clean working tree, and its checksum must match the one `just release` recorded.
+- **The package's version must match the tag.**
+- **`publish` refuses a version already published:** public repositories can't take a release back. **`upload` may replace a version** in private storage, and asks before it does.
+- **One command per target.** A project that sends to two places runs the command twice, so each asks and reports on its own.
+
+## Data from an environment
+
+`pull` and `fetch` follow git's meaning: `fetch` only downloads, `pull` downloads and applies. On their own they act on the git repository; with an environment they copy that environment's data down.
+
+| Recipe | Meaning | Asks first |
+| --- | --- | --- |
+| `just pull` | Pull the changes from the remote git repository for the current branch | Never |
+| `just pull front` | Download the built front-end assets from the repository that builds them, and put them in place | Never |
+| `just pull <env> db` | Download a fresh database copy and replace the local database with it | Always (it replaces local data) |
+| `just fetch <env> db` | Download a fresh database copy only, into a git-ignored `dumps/` folder | On `prod` |
+| `just pull <env> files` | Download the uploaded files and put them into local storage | On `prod` |
+| `just fetch <env> files` | Download the uploaded files into a separate folder, leaving local storage untouched | On `prod` |
+| `just db import <file>` | Import a fetched database copy into the local database | Always |
+
+- **Down only.** There is no `push` of data to an environment; data moves up only through deploys and the app itself.
+- **Personal data is scrubbed by default** when the copy comes from `prod`: emails, names, tokens and payment details are replaced before the import. `--raw "<reason>"` skips it and asks again.
+- **`stage` is the everyday source;** `prod` copies are for debugging one problem.
+- **Downloaded copies stay out of git.** A `pull` deletes its copy after the import; a `fetch` keeps it.
+- **Options:** `--tables <list>` for part of the database; `--since <date>` or `--path <folder>` for part of the files.
+- **After `just pull`,** run `just update` for new dependencies and database changes; `pull` itself never installs anything.
+- **`just pull front`** reads the assets' source (repository and version) from the project's settings, never from the recipe. A project that always needs them runs it inside `just setup` and `just update`.
+
+## Project recipes
+
+A project adds its own recipes under group names of its own, and never reuses a shared name for something else.
+
+- **Name the group after the job:** `store` (an app-store listing), `plugin` (a plugin release), `queue`, `lock`, `access`.
+- **Keep the order:** `just <group> <target> [command]`.
+- **An everyday recipe that needs a project step gets it inside,** keeping the shared meaning (an asset download goes inside `update`).
+
+| Instead of | Use | Why |
+| --- | --- | --- |
+| `deploy-worker` (production by default) | `just edge <env>` | Names the environment; asks on `prod` |
+| `secret-put NAME` | `just edge <env> secret <name>` | Same |
+| `link` (releases an app with no target) | `just store <app> link` | Names the app; asks first |
+| `queue:listen` | `just queue listen` | No colons in just |
+| `deploy-site1` … `deploy-site9` | `just plugin <target> upload` | One recipe; the target is an argument |
+| `temp-access` | `just access <env> grant` | Names the environment |
+| `YES=1` | `CONFIRM=prod` | Names what it confirms |
+
+## Recipes that change something remote
+
+A recipe that changes anything outside the laptop names its target, and its script asks before it acts.
+
+- **What counts:** deploys and rollbacks, infrastructure, settings and secrets, store and plugin releases, uploads and syncs, cache purges, queue restarts, commands on a deployed app, locks, server access.
+- **Typed confirmation, not y/N:** on `prod` and account-wide targets, the script prints what it changes and asks for the target's name. A rollback, `--force` and `--break-lock` ask on every environment.
+- **Without a terminal** (agents, scripts), `CONFIRM=<target>` must name that exact target. A blanket yes never counts.
+- **CI** passes without asking; protected branches guard production there.
+- **What is printed:** the environment, the kind of hosting, a server count or an account alias. Never a secret, host or address.
+- **A production deploy refuses uncommitted changes.**
+- **Local-only recipes** (`reset`, `setup`) refuse to run against anything but the local environment.
+
+## Rejected names
+
+| Rejected | Use instead | Why |
+| --- | --- | --- |
+| Tool names: `docker-up`, `npm-dev`, `compose`, `terraform` | `start`, `infra` | Names say what, not how |
+| `bootstrap`, `install` | `setup` | One first-run word; "install" suggests overwriting |
+| `server`, `up`, `down` | `start`, `stop` | One name per command |
+| `deploy-prod`, `deploy-staging` | `deploy <env>` | The target is an argument |
+| `production`, `staging` | `prod`, `stage` | One name per environment |
+| `cibuild` | `check` | CI calls the scripts, not just |
+| `diagnose`, `health` | `status` | One read-only check word |
+| `exec`, `remote` | `deploy run` | Commands on a deployed app belong to `deploy` |
+| `build front --watch` | `dev front` | One name per command; watchers live under `dev` |
+
+## Decisions
+
+- **`format` and `lint`:** `format` fixes the code, `lint` only reports.
+- **`console`** for the interactive session inside the local app.
+- **No `local` environment name:** local is implied by the everyday recipes.
+- **Minimum just version: 1.60.0;** each justfile states it in a comment at the top.
+- **`just deploy <env>`** for the everyday deploy, with other steps after the environment.
+- **`just ssh`** is the one alias, for `just shell`.

@@ -1,0 +1,49 @@
+# Agent guide: project-commands
+
+This repository is a public spec: one set of `just` command names for every project, whatever stack runs underneath. Read `SPEC.md` first; it is the source of truth. This file tells you how the spec came about and how to maintain it.
+
+## What this repo is
+
+- **A spec, not a tool.** Projects copy `templates/justfile` and `templates/scripts/` once, then own them. Nothing here is installed as a dependency, and nothing runs in production.
+- **Names only.** The justfile names things; each recipe calls a script in `scripts/`. The scripts do the work with the project's own tools, and CI calls the scripts directly.
+- **Stack-neutral.** The spec must never name an underlying tool in a command name (no Docker, DDEV, npm, artisan, Terraform or OpenTofu). Tools may appear only inside example scripts under `examples/`.
+
+## Decisions already made (don't reopen without the owner)
+
+These came from the owner's review, one by one:
+
+- **Target first, then the step:** `just deploy stage`, `just deploy stage rollback`, `just infra stage plan`, `just edge prod purge`. Leaving out the step runs the group's main job.
+- **Groups are plain recipes with arguments** (`deploy +args` → `./scripts/deploy "$@"`). just's modules can't be used: `just deploy stage` would look for a recipe named `stage` inside a module. Tested with just 1.60.0.
+- **One name per command.** The only alias is `just ssh` for `just shell`, because the owner prefers it. Add no other alias.
+- **`format` and `lint`** (not `fmt`); **`console`** (not `repl` or `tinker`).
+- **Environments:** `stage`, `preprod`, `prod`. No `local`: the everyday recipes are local by definition. `production` and `staging` are refused with "did you mean …?", never aliased.
+- **`just pull`** pulls the current branch from git. **`just pull <env> db|files`** downloads and applies an environment's data; **`just fetch <env> db|files`** only downloads. **`just pull front`** downloads built front-end assets from another repository. Data only ever moves down; there is no data push.
+- **`just dev [part…]`** runs the watchers together (`front`, `store`, `queue`, `schedule`, `logs`). `just dev front` replaced `just build front --watch`. `just build front` stays for a one-off front-end build.
+- **Caches:** `just clear [part]`, `just clear <env> [part]`, `just optimize`. No `optimize <env>`: deploys do it.
+- **`just security [code|secrets|deps|config]`** reports only and is part of `just check`. `deps` covers upgrades only (`outdated`, `upgrade`).
+- **Releases:** `just release` builds the package (`just release tag <version>` tags). `just publish <target>` sends to a public repository (for example `wporg`) and refuses a version already published. `just upload <target>` copies to private storage (for example `dropbox`) and may replace a version after asking.
+- **`edge`** is a shared group; the provider (CloudFront, Cloudflare) comes from settings.
+- **Minimum just version: 1.60.0.**
+
+## Safety rules the spec carries
+
+Remote changes name their target and the script asks by typing the target's name (not y/N). `CONFIRM=<target>` passes only for that exact target; CI passes without asking. `templates/scripts/lib/confirm.sh` implements this; keep it and the spec in step.
+
+## How to change things
+
+1. **Change `SPEC.md` first,** then `templates/justfile`, the script stubs, the examples and `README.md` so they all match.
+2. **Check the template** with `just --justfile templates/justfile --list` and a dry run such as `just --justfile templates/justfile -n deploy stage rollback --to 3`. Check scripts with `bash -n`.
+3. **Version with semantic versioning:** a renamed command or a changed meaning is a major version; a new command is a minor version; wording is a patch. Update the version at the top of `SPEC.md`, the comment at the top of `templates/justfile`, and `CHANGELOG.md`.
+4. **Propose before building.** The owner decides names. Suggest a change with a short reason, and make it after they agree.
+
+## Writing style
+
+- Plain, short English. Sentence case. No "please", "successfully" or "e.g.".
+- Facts only: every rule must be something a project can follow and check.
+- Keep the spec free of company, product and personal names. Example targets such as `wporg`, `npm` and `dropbox` are fine.
+
+## Commits
+
+- Short, human commit messages (a few words, imperative: "Add edge group").
+- No AI attribution: no `Co-Authored-By` line, no "Generated with" footer, no tool names in messages or pull requests. The person who commits owns the change.
+- Never commit `.env` files, secrets, release packages or database dumps (see `.gitignore`).

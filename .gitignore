@@ -1,0 +1,16 @@
+# macOS and editors
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Output the templates and examples can produce when tried out here
+releases/
+dumps/
+*.tfplan
+*.tfplan.*
+
+# Local settings and secrets
+.env
+.env.*
+!.env.example

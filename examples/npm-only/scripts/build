@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# just build [front]. With no services and no back end, both build the same assets.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+case "${1:-}" in
+    ""|front) npm run build ;;
+    *) echo "Unknown part \"$1\": use just build or just build front." >&2; exit 1 ;;
+esac

@@ -1,0 +1,135 @@
+# Follows project-commands v0.1.0 (see SPEC.md in the project-commands repository).
+# Needs just 1.60.0 or later. Each recipe calls a script in scripts/; the scripts hold the logic
+# and are what CI calls. Delete the recipes this project doesn't need; never rename them.
+
+set positional-arguments
+
+alias ssh := shell
+
+# List every recipe
+[private]
+default:
+    @just --list --unsorted
+
+# ---- Everyday (local only) -------------------------------------------------------------------
+
+# Check this machine without changing anything
+doctor:
+    ./scripts/doctor
+
+# Set up a fresh clone (safe to run again)
+setup:
+    ./scripts/setup
+
+# Bring a clone up to date after a pull or branch switch
+update:
+    ./scripts/update
+
+# Rebuild the local database and demo data (asks first)
+reset:
+    ./scripts/reset
+
+# Start the local environment
+start:
+    ./scripts/start
+
+# Stop the local environment
+stop:
+    ./scripts/stop
+
+# Stop, then start the local environment
+restart:
+    ./scripts/stop
+    ./scripts/start
+
+# Follow the local logs
+logs:
+    ./scripts/logs
+
+# Run the tests the way CI runs them
+test *args:
+    ./scripts/test "$@"
+
+# Format the code
+format:
+    ./scripts/format
+
+# Report style and static-analysis problems
+lint:
+    ./scripts/lint
+
+# Run every check CI runs before a deploy
+check:
+    ./scripts/check
+
+# Build for production locally: just build [front]
+build *part:
+    ./scripts/build "$@"
+
+# Open an interactive session inside the local app
+console:
+    ./scripts/console
+
+# Open a shell inside the local environment
+shell:
+    ./scripts/shell
+
+# Run the development watchers: just dev [part…]
+dev *parts:
+    ./scripts/dev "$@"
+
+# Clear caches: just clear [part] | just clear <env> [part]
+clear *args:
+    ./scripts/clear "$@"
+
+# Build the caches locally, as production does
+optimize:
+    ./scripts/optimize
+
+# Run the static security checks: just security [code|secrets|deps|config]
+security *parts:
+    ./scripts/security "$@"
+
+# ---- Git and data ----------------------------------------------------------------------------
+
+# Pull: just pull | just pull front | just pull <env> db|files
+pull *args:
+    ./scripts/pull "$@"
+
+# Download only: just fetch <env> db|files
+fetch +args:
+    ./scripts/fetch "$@"
+
+# ---- Groups ----------------------------------------------------------------------------------
+
+# Deploy: just deploy <env> [step] | just deploy build
+deploy +args:
+    ./scripts/deploy "$@"
+
+# Change infrastructure: just infra <target> init|plan|apply|output|validate|raw
+infra +args:
+    ./scripts/infra "$@"
+
+# Change the edge: just edge <env> [plan|rollback|purge|secret|logs|status]
+edge +args:
+    ./scripts/edge "$@"
+
+# Local database work: just db migrate|seed|import <file>
+db +args:
+    ./scripts/db "$@"
+
+# Dependency upgrades: just deps outdated|upgrade
+deps +args:
+    ./scripts/deps "$@"
+
+# Build the release package: just release | just release tag <version>
+release *args:
+    ./scripts/release "$@"
+
+# Send the release to a public repository: just publish <target> [--dry-run]
+publish target *args:
+    ./scripts/publish "$@"
+
+# Copy the release to private storage: just upload <target> [--dry-run]
+upload target *args:
+    ./scripts/upload "$@"

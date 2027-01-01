@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# just publish <target> [--dry-run]: send the built package to a public repository.
+# Targets and their credentials live in the project's settings, never in the justfile.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lib/confirm.sh
+
+target="${1:?Name the target, for example: just publish wporg}"
+dry_run="${2:-}"
+
+tag=$(git describe --tags --exact-match 2>/dev/null) || { echo "The current commit has no tag. Nothing sent." >&2; exit 1; }
+package="releases/my-plugin-${tag#v}.zip"
+[ -f "$package" ] || { echo "No package for $tag: run just release first. Nothing sent." >&2; exit 1; }
+shasum -a 256 -c "$package.sha256" >/dev/null || { echo "$package changed since just release built it. Nothing sent." >&2; exit 1; }
+
+case "$target" in
+    wporg)
+        if [ "$dry_run" = "--dry-run" ]; then
+            echo "Would send $package ($tag) to the WordPress plugin directory."
+            exit 0
+        fi
+        confirm_target wporg "the public WordPress plugin directory, with version ${tag#v}"
+        # The project's own steps go here: check the version isn't published yet, then send it.
+        ;;
+    *)
+        echo "Unknown target \"$target\": add it to this script and the project's settings." >&2
+        exit 1
+        ;;
+esac

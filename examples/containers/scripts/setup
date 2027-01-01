@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# just setup, for a containers project. Safe to run again: it never overwrites settings,
+# keys or data that already exist.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+docker compose up -d
+docker compose exec app composer install --no-interaction
+
+if [ ! -f .env ]; then
+    cp .env.example .env
+    docker compose exec app php artisan key:generate
+fi
+
+docker compose exec app php artisan migrate --seed --no-interaction

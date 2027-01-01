@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# just start, for a project that runs its services in containers (Docker Compose here).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+docker compose up -d

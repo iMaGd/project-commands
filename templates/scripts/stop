@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# just stop: see SPEC.md for what this command must and must never do.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+echo "scripts/stop isn't set up for this project yet." >&2
+exit 1

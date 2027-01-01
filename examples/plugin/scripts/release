@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# just release: build the release package from the current tag into releases/,
+# and record its checksum for publish and upload.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+tag=$(git describe --tags --exact-match 2>/dev/null) || {
+    echo "The current commit has no tag: run just release tag <version> first." >&2
+    exit 1
+}
+[ -z "$(git status --porcelain)" ] || { echo "The working tree has uncommitted changes. Nothing built." >&2; exit 1; }
+
+mkdir -p releases
+name="my-plugin-${tag#v}.zip"
+git archive --format=zip --prefix=my-plugin/ -o "releases/$name" "$tag"
+shasum -a 256 "releases/$name" > "releases/$name.sha256"
+echo "Built releases/$name"

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# just start, for a project with no services: it runs the dev server.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+npm run dev
