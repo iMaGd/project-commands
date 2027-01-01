@@ -6,7 +6,7 @@ The full rules are in [SPEC.md](SPEC.md).
 
 ## Quick start
 
-1. Install just 1.60.0 or later.
+1. Install just 1.60.0 or later (see [Installing just](#installing-just)).
 2. Copy `templates/justfile` and `templates/scripts/` into your project's root.
 3. Fill in the scripts your project needs, and delete the recipes it doesn't. Never rename them.
 4. Run `just` to see the list.
@@ -18,6 +18,15 @@ $ just test             # the tests, the way CI runs them
 $ just deploy stage     # deploy to stage
 $ just deploy prod rollback
 ```
+
+## Installing just
+
+| System | Command |
+| --- | --- |
+| macOS (Homebrew) | `brew install just` |
+| Debian 13, Ubuntu 24.04 and their derivatives | `apt install just` |
+
+Then check the version with `just --version`: this spec needs 1.60.0 or later, and system package repositories can lag behind. Other systems and package managers are listed in just's manual under [Packages](https://just.systems/man/en/packages.html).
 
 ## Cheatsheet
 
