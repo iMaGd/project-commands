@@ -1,6 +1,6 @@
 # DDEV profile
 
-Follows project-commands v0.11.0.
+Follows project-commands v0.11.1.
 
 Scripts for projects that run locally in [DDEV](https://ddev.readthedocs.io). The recipe names and their meanings are the ones in [SPEC.md](../../SPEC.md); only what runs underneath is filled in.
 

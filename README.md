@@ -51,6 +51,8 @@ just console [db|cache]   interactive session in the app, or its database or cac
 just shell                shell in the local environment (alias: just ssh)
 ```
 
+With several apps in one repository, `test`, `lint` and `format` cover them all; `--only <name>` picks one.
+
 **Development, caches and security**
 
 ```
@@ -113,6 +115,21 @@ just queue status | failed | retry <id>|all | clear [<queue>|--failed] | reload 
 just deps outdated | upgrade
 ```
 
+**Project recipes, when a project has them** (shapes the spec sets, not shared names)
+
+```
+just access <account> grant [--for 1h] | revoke | lock
+just deploy <env> finish     a project's own step inside a shared group
+```
+
+**Settings**
+
+```
+scripts/settings.env                  committed; no secrets, hosts or addresses
+scripts/settings.local.env            this machine only, git-ignored
+scripts/settings.local.env.example    the keys a fresh clone fills in
+```
+
 Remote changes ask for the target's name to be typed. Without a terminal, set `CONFIRM=<target>` for that one command.
 
 ## Profiles
@@ -136,7 +153,7 @@ A profile fills in the scripts for one local stack. The recipe names never chang
 - **Scripts your framework ships** (a package manager's `setup` or `dev` script) stay. A recipe may call one when it does the same job, never alongside its own steps for that job.
 - **`just release` needs a tag.** A project that builds from its working tree today adds `just release tag` first, and uses `just release check` until then.
 - **Several apps in one repository** are listed in settings (`APPS`, `PACKAGES`); bare recipes cover them all and `--only <name>` picks one.
-- **Say which version you follow** in the comment at the top of your justfile: `# Follows project-commands v0.11.0`.
+- **Say which version you follow** in the comment at the top of your justfile: `# Follows project-commands v0.11.1`.
 - **Point your agents at it.** Add a line to your `AGENTS.md` or `CLAUDE.md` linking to the version of `SPEC.md` you follow.
 - **Keep it out of production.** The justfile and `scripts/` are development tools: leave them out of your deploy package (for example with `export-ignore` in `.gitattributes`).
 

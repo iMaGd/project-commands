@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.1 (draft)
+
+- README: the cheatsheet covers `--only`, project recipe shapes (`access`, a project's own steps) and the settings files.
+- AGENTS.md: the owner's decisions from 0.9.0 to 0.11.0 are listed under "Decisions already made", so they aren't reopened.
+
 ## 0.11.0 (draft)
 
 New names and several apps. The owner decided the items marked **(owner's decision)**; the rest follow the review of the projects that adopt the spec, approved by the owner's reviewer.
