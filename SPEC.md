@@ -1,6 +1,6 @@
 # Project commands
 
-Version 0.8.0 (draft)
+Version 0.9.0 (draft)
 
 Every project names its [`just`](https://just.systems) recipes the same way, whatever runs underneath, so anyone moving between projects types the same words.
 
@@ -167,20 +167,35 @@ One `deploy` group covers every kind of hosting (servers, containers, serverless
 
 Options: `--force "<reason>"` and `--break-lock "<reason>"` ask on every environment. Environment names come from a fixed list, so `build` is never mistaken for one.
 
+- **`deploy <env> plan` only shows;** it saves nothing, and there is no `deploy apply`. A project that needs a saved deploy plan keeps it in its own scripts.
+- **A rollback asks on every environment.** Listing releases never asks.
+
 ## Infra recipes
 
-The `infra` group changes the resources an environment runs on. Changes go in two steps: save a plan, review it, apply exactly that plan.
+The `infra` group changes the resources an environment runs on. Changes go in two steps: save a plan, review it, apply exactly that plan. Only `infra` saves plans.
 
 | Recipe | Meaning | Asks first |
 | --- | --- | --- |
 | `just infra <target> init` | Prepare the tool for that target | Never |
 | `just infra <target> plan [options]` | Save a plan of the changes | Never |
-| `just infra <target> apply` | Apply only the saved plan; refuse a missing, old or changed one | On `prod` and account-wide targets |
+| `just infra <target> apply` | Apply only the saved plan; refuse a missing, old or changed one (below) | On `prod` and account-wide targets |
 | `just infra <target> output` | Show the values the resources expose | Never |
 | `just infra <target> validate` | Check the configuration | Never |
 | `just infra <target> raw <args>` | Anything else (destroy, state changes, imports) | On `prod` and account-wide targets |
 
 Targets are environments, plus account-wide ones such as `shared` or `backup`. Saved plans are kept out of git, because a plan can hold secret values.
+
+`apply` takes no options, and refuses the saved plan unless all of these hold:
+
+- **Same commit:** the plan was saved from the commit that is checked out now.
+- **Fresh:** the plan is less than a day old.
+- **Same variables:** the variable files the tool reads on its own are unchanged since the plan (for example `terraform.tfvars`, `terraform.tfvars.json`, `*.auto.tfvars` and `*.auto.tfvars.json`).
+- **Clean code:** the target's module folder has no changes, untracked files that aren't ignored included, and neither do the project's dependency lock files (for example `composer.lock`).
+- **Same providers:** when the project commits the tool's provider lock file (for example `.terraform.lock.hcl`), it is unchanged since the plan. When the project doesn't commit it, `plan` and `apply` say it isn't checked.
+
+- **One plan per target.** A new `plan` deletes the old one first. A plan that produced no output leaves no saved plan.
+- **`apply` deletes the plan when it ends,** passed or failed.
+- **Not caught:** vendored modules that drift from their lock, unless the project adds its own check.
 
 ## Edge recipes
 
@@ -254,8 +269,24 @@ A release is built once, then sent as is: `release` makes the package, `publish`
 | `just db import <file>` | Import a fetched database copy into the local database | Always |
 
 - **Down only.** There is no `push` of data to an environment; data moves up only through deploys and the app itself.
-- **Personal data is scrubbed by default** when the copy comes from `prod`: emails, names, tokens and payment details are replaced before the import. `--raw "<reason>"` skips it and asks again.
 - **`stage` is the everyday source;** `prod` copies are for debugging one problem.
+- **A project may declare that `prod` is never a data source.** Then `pull prod` and `fetch prod` refuse, with no option to override.
+- **A `prod` copy is scrubbed before it reaches the laptop,** by a scrub list committed in the project. The list names every table: what to replace, what to keep as is, or to leave the table out. It denies by default: a copy fails on any table the list doesn't mention. Columns that hold JSON or payloads are replaced whole, never scrubbed by key.
+- **`--raw "<reason>"`** skips the scrub and asks again. It is refused when `prod` is never a data source.
+- **The scrub key, or any key used for hashing, is never committed or printed.**
+- **Scrubbed copies stay out of git and out of synced folders,** and are deleted when no longer needed.
+
+The scrub list covers at least these kinds of data, wherever the project keeps them:
+
+- People: emails, names, addresses, phone numbers, billing addresses and tax ids, social sign-in ids.
+- Secrets: passwords, reset and activation tokens, OAuth and API tokens, passkeys and two-factor secrets, licence keys and purchase codes.
+- Payments: card and payment details.
+- Where people come from: IP addresses and their hashes, user agents, domains, marketplace usernames.
+- Records of activity: sessions (payload, IP, user agent), audit and activity metadata, notification data, log tables.
+- Payloads: queued jobs, failed jobs and webhook payloads, and cached API answers.
+- Support: support messages and their attachments (the files, not only the rows).
+- Infrastructure: server and host names.
+- Values encrypted with the app's key, which must be replaced, because the local key can't read them.
 - **Downloaded copies stay out of git.** A `pull` deletes its copy after the import; a `fetch` keeps it.
 - **Options:** `--tables <list>` for part of the database; `--since <date>` or `--path <folder>` for part of the files.
 - **After `just pull`,** run `just update` for new dependencies and database changes; `pull` itself never installs anything.
@@ -285,8 +316,13 @@ A recipe that changes anything outside the laptop names its target, and its scri
 
 - **What counts:** deploys and rollbacks, infrastructure, settings and secrets, store and plugin releases, uploads and syncs, cache purges, queue restarts, commands on a deployed app, locks, server access.
 - **Typed confirmation, not y/N:** on `prod` and account-wide targets, the script prints what it changes and asks for the target's name. A rollback, `--force` and `--break-lock` ask on every environment.
-- **Without a terminal** (agents, scripts), `CONFIRM=<target>` must name that exact target. A blanket yes never counts.
-- **CI** passes without asking; protected branches guard production there.
+- **Without a terminal** (agents, scripts), `CONFIRM=<target>` must name that exact target. A blanket yes never counts. `CONFIRM` is the only name: a tool with its own confirmation variable gets it set from `CONFIRM` inside the project's script.
+- **`CONFIRM` is set for one command, never exported.** The script prints `Confirmed with CONFIRM=<target>`.
+- **CI passes without asking only when all of these hold:** `CI=true`; there is no terminal; the CI system's own variable is set; the CI job's environment is named after the target, so a `stage` job can't reach `prod`; and the checked-out commit is the one CI is building. When only some hold, the script says which failed and asks as above; it never passes or fails without saying why.
+- **Debug tracing stops a remote change in CI,** because it prints variables (for example GitLab's `CI_DEBUG_TRACE` and `CI_DEBUG_SERVICES`).
+- **CI variables only skip the question.** A script never uses them to skip its own checks, such as the tests or a clean working tree.
+- **People and agents never set CI variables on their machine.**
+- **The CI system guards production with its own settings:** a protected environment or a required approval, and a protected branch. A manual job alone doesn't count. Production credentials are scoped to the protected environment. These settings live in the CI system, so `just deploy <env> status` or `just doctor` says it can't check them from the repository.
 - **What is printed:** the environment, the kind of hosting, a server count or an account alias. Never a secret, host or address.
 - **A production deploy refuses uncommitted changes.**
 - **Local-only recipes** (`reset`, `setup`) refuse to run against anything but the local environment.

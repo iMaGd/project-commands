@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.0 (draft)
+
+Safety rules. The owner decided the items marked **(owner's decision)**; the rest follow the review of the projects that adopt the spec, approved by the owner's reviewer.
+
+- **(owner's decision)** `CONFIRM=<target>` is the only confirmation variable. A tool with its own variable gets it set from `CONFIRM` inside the project's script. `CONFIRM` is set for one command, never exported, and the script prints `Confirmed with CONFIRM=<target>`.
+- CI passes without asking only when `CI=true`, there is no terminal, the CI system's own variable is set, the CI job's environment is named after the target, and the checked-out commit is the CI commit. When only some hold, the script says which failed and asks. Debug tracing stops a remote change in CI. CI variables only skip the question, never a script's own checks, and people and agents never set them on their machine.
+- The CI system guards production with a protected environment or required approval and a protected branch; a manual job alone doesn't count. Production credentials are scoped to the protected environment. `doctor` and `deploy <env> status` say they can't check these settings.
+- **(owner's decision)** Saved plans are for `infra` only: `deploy <env> plan` only shows, and there is no `deploy apply`.
+- `infra <target> apply` takes no options and refuses a plan from another commit, older than a day, or with changed variable files, module folder, dependency locks or committed provider lock. A new plan deletes the old one; `apply` deletes the plan when it ends.
+- **(owner's decision)** A `prod` copy is scrubbed by a committed scrub list that denies by default: a copy fails on any table the list doesn't mention. JSON and payload columns are replaced whole, never scrubbed by key.
+- A project may declare `prod` never a data source, with no override; `--raw` is refused then. The spec lists the kinds of data every scrub list covers. Scrub and hashing keys are never committed or printed; scrubbed copies stay out of git and synced folders.
+- A rollback asks on every environment; listing releases never asks (unchanged, now stated).
+- **(owner's decision)** Committed secrets keep failing `just check`; only the pattern findings report only. DDEV profile: committed secrets found by `code` and `config` (`key-committed`, `app-key-example`, `wp-config-secret`) now fail `just check`, as `secrets` findings already did.
+- `templates/scripts/lib/confirm.sh` follows these rules, for GitLab CI and GitHub Actions. On GitHub Actions the job sets `CI_ENVIRONMENT_NAME` to its environment's name.
+
 ## 0.8.0 (draft)
 
 - DDEV profile: a Craft CMS section (`type: craftcms`). It covers `doctor`, `setup` (keys, install or `craft up`), `update`, `reset` (Craft's own database host checked), `test` (Pest, PHPUnit or Codeception), `format` and `lint` (ECS, PHPStan), `console` (`craft shell`), `clear`, `db migrate` and `seed`, `logs`, and `security code` and `config`.

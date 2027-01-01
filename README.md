@@ -111,7 +111,7 @@ just db migrate | seed
 just deps outdated | upgrade
 ```
 
-Remote changes ask for the target's name to be typed. Without a terminal, set `CONFIRM=<target>`.
+Remote changes ask for the target's name to be typed. Without a terminal, set `CONFIRM=<target>` for that one command.
 
 ## Profiles
 
@@ -125,12 +125,12 @@ A profile fills in the scripts for one local stack. The recipe names never chang
 
 - **The justfile only names things.** Each recipe calls a script in `scripts/`.
 - **The scripts do the work,** with the project's own tools (containers, npm, a framework's command line). CI calls the same scripts and never needs just.
-- **Safety lives in the scripts.** `scripts/lib/confirm.sh` asks for a target's name before a remote change on production, and accepts `CONFIRM=<target>` when there's no terminal.
+- **Safety lives in the scripts.** `scripts/lib/confirm.sh` asks for a target's name before a remote change on production, and accepts `CONFIRM=<target>` when there's no terminal. CI passes without asking only in a job whose environment is that target.
 
 ## Adopting it
 
 - **Copy once, then own it.** just can't import a file from a URL, and a copied justfile works on a fresh clone before anything is installed.
-- **Say which version you follow** in the comment at the top of your justfile: `# Follows project-commands v0.8.0`.
+- **Say which version you follow** in the comment at the top of your justfile: `# Follows project-commands v0.9.0`.
 - **Point your agents at it.** Add a line to your `AGENTS.md` or `CLAUDE.md` linking to the version of `SPEC.md` you follow.
 - **Keep it out of production.** The justfile and `scripts/` are development tools: leave them out of your deploy package (for example with `export-ignore` in `.gitattributes`).
 

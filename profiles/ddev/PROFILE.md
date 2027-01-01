@@ -1,6 +1,6 @@
 # DDEV profile
 
-Follows project-commands v0.8.0.
+Follows project-commands v0.9.0.
 
 Scripts for projects that run locally in [DDEV](https://ddev.readthedocs.io). The recipe names and their meanings are the ones in [SPEC.md](../../SPEC.md); only what runs underneath is filled in.
 
@@ -195,7 +195,7 @@ The storage link is relative when `symfony/filesystem` is installed, and absolut
 
 - **Each finding is one line:** severity, rule id, file and line, what to do.
 - **High and medium findings fail `just security`.** Low ones are reported only.
-- **In `just check` the pattern scans report only:** findings from `code` and `config` are printed but never fail `check`. The dependency audit (`deps`) still does. Run `just security` to check strictly.
+- **In `just check` the pattern scans report only:** findings from `code` and `config` are printed but never fail `check`. Committed secrets they find (such as `key-committed`) and the dependency audit (`deps`) still do. Run `just security` to check strictly.
 - **A line accepted on purpose** carries a comment with `security-ok:` and the reason, and is skipped: `md5($id); // security-ok: cache key only`. A marker with no reason after it doesn't count. A project that already uses another marker lists it in `SECURITY_OK_MARKERS`. A marker accepts every finding on its line, whatever the reason says: keep such lines short.
 - **Order:** the findings, then `security.local` only when the checks passed, then the verdict line. `security.always` runs either way.
 - **First run on an older codebase:** expect findings in code written before the scan existed. Mark the accepted ones with a reason, and fix the rest; until then `just security` fails on them, while `just check` only reports them.

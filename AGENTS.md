@@ -31,7 +31,7 @@ These came from the owner's review, one by one:
 
 ## Safety rules the spec carries
 
-Remote changes name their target and the script asks by typing the target's name (not y/N). `CONFIRM=<target>` passes only for that exact target; CI passes without asking. `templates/scripts/lib/confirm.sh` implements this; keep it and the spec in step.
+Remote changes name their target and the script asks by typing the target's name (not y/N). `CONFIRM=<target>` passes only for that exact target, set for one command. CI passes without asking only when CI=true, there's no terminal, the CI system's own variable is set, the job's environment is the target and HEAD is the CI commit; debug tracing stops it. `templates/scripts/lib/confirm.sh` implements this; keep it and the spec in step.
 
 ## How to change things
 

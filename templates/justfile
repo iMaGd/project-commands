@@ -1,4 +1,4 @@
-# Follows project-commands v0.8.0 (see SPEC.md in the project-commands repository).
+# Follows project-commands v0.9.0 (see SPEC.md in the project-commands repository).
 # Needs just 1.60.0 or later. Each recipe calls a script in scripts/; the scripts hold the logic
 # and are what CI calls. Delete the recipes this project doesn't need; never rename them.
 
