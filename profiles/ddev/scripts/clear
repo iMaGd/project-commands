@@ -11,6 +11,17 @@ case "${1:-}" in
         echo "just clear $1 reaches an environment: the DDEV profile covers local caches only." >&2; exit 1 ;;
 esac
 
+if [ "$(project_type)" = "craftcms" ]; then
+    case "${1:-}" in
+        "")        ddev craft clear-caches/all --interactive=0 ;;
+        cache)     ddev craft clear-caches/data --interactive=0 ;;
+        templates) ddev craft clear-caches/compiled-templates --interactive=0 ;;
+        *) echo "Unknown part \"$1\": use cache or templates." >&2; exit 1 ;;
+    esac
+    run_hook clear after "$@"
+    exit 0
+fi
+
 if [ "$(project_type)" = "wordpress" ]; then
     case "${1:-}" in
         "")         ddev wp cache flush; ddev wp transient delete --all; ddev wp rewrite flush ;;

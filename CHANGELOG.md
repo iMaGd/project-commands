@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0 (draft)
+
+- DDEV profile: a Craft CMS section (`type: craftcms`). It covers `doctor`, `setup` (keys, install or `craft up`), `update`, `reset` (Craft's own database host checked), `test` (Pest, PHPUnit or Codeception), `format` and `lint` (ECS, PHPStan), `console` (`craft shell`), `clear`, `db migrate` and `seed`, `logs`, and `security code` and `config`.
+- DDEV profile: Craft `reset` requires DDEV's database (`db` or `db:<port>`, from the connection Craft resolves) and an environment of `dev`, `development`, `local` or unset.
+- DDEV profile: committed private keys under `.ddev/` are a high finding for every project type (`key-committed`), never baselined. `setup` never prints the security key or admin password; it names the settings.
+- DDEV profile: new settings `CRAFT_ADMIN_USER`, `CRAFT_ADMIN_PASSWORD`, `CRAFT_ADMIN_EMAIL` and `CRAFT_SITE_NAME`.
+- DDEV profile: DDEV's own `.ddev/.env*` files count as committed settings only when they hold a key, secret, token or password with a value; DDEV's local `db` is accepted for database variables only.
+
 ## 0.7.1 (draft)
 
 - DDEV profile: `SECURITY_BASELINE` and `just security --baseline` accept an older codebase's existing findings at once. Each entry is the file, the rule id, a SHA-256 of the line's text (never the text) and a count. `--baseline` refuses an existing file; `--baseline --update` rewrites it and lists the changes. Stale entries are reported. Committed secrets are never accepted, and `--baseline` exits 1 on them.

@@ -9,11 +9,18 @@ run_hook db before "$@"
 
 case "${1:-}" in
     migrate)
-        [ "$(project_type)" = "laravel" ] || not_covered db
-        ddev artisan migrate --no-interaction ;;
+        case "$(project_type)" in
+            laravel) ddev artisan migrate --no-interaction ;;
+            craftcms) ddev craft migrate/all --interactive=0 ;;
+            *) not_covered db ;;
+        esac ;;
     seed)
-        [ "$(project_type)" = "laravel" ] || not_covered db
-        ddev artisan db:seed --no-interaction ;;
+        case "$(project_type)" in
+            laravel) ddev artisan db:seed --no-interaction ;;
+            craftcms) [ -n "$SEED_COMMAND" ] || { echo "Set SEED_COMMAND in scripts/profile.env: Craft has no seeding of its own." >&2; exit 1; }
+                      seed_database ;;
+            *) not_covered db ;;
+        esac ;;
     import)
         file="${2:?Name the file, for example: just db import dumps/stage.sql.gz}"
         [ -f "$file" ] || { echo "No file at $file. Nothing changed." >&2; exit 1; }

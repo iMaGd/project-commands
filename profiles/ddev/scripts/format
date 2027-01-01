@@ -11,6 +11,9 @@ mutagen_sync
 
 case "$(project_type)" in
     laravel) ddev exec vendor/bin/pint ;;
+    craftcms)
+        [ -x vendor/bin/ecs ] || { echo "No vendor/bin/ecs: composer require --dev craftcms/ecs, with an ecs.php." >&2; exit 1; }
+        ddev exec vendor/bin/ecs check --fix ;;
     wordpress)
         [ -x vendor/bin/phpcbf ] || { echo "No vendor/bin/phpcbf: composer require --dev wp-coding-standards/wpcs, with a phpcs.xml.dist." >&2; exit 1; }
         # phpcbf exits 1 when it fixed everything, 2 when some problems remain.

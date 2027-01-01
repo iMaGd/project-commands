@@ -136,6 +136,39 @@ if [ "$(project_type)" = "laravel" ]; then
     fi
 fi
 
+# ---- Craft CMS
+if [ "$(project_type)" = "craftcms" ]; then
+    if [ -f .env ]; then
+        ok ".env present"
+        grep -q '^CRAFT_SECURITY_KEY=.' .env && ok "CRAFT_SECURITY_KEY is set" || fail "CRAFT_SECURITY_KEY is empty: run just setup"
+    elif [ -n "$(craft_env_template)" ]; then
+        fail "no .env: run just setup (it copies $(craft_env_template))"
+    else
+        fail "no .env and no template to copy (.env.example.dev): add it, or set ENV_TEMPLATE in scripts/profile.env"
+    fi
+    if [ -n "$running" ]; then
+        ddev exec test -w storage 2>/dev/null && ok "storage is writable" || fail "storage isn't writable inside the web container"
+        if unmet=$(platform_problems); then
+            unmet=$(echo $unmet)
+            [ -z "$unmet" ] && ok "PHP and its extensions match composer.json" || fail "PHP requirements not met: $unmet (see ddev composer check-platform-reqs)"
+        else
+            fail "composer check-platform-reqs didn't run: see ddev composer check-platform-reqs"
+        fi
+        if craft_installed; then
+            ok "Craft is installed"
+            if [ -d config/project ]; then
+                diff=$(ddev craft project-config/diff 2>/dev/null </dev/null || true)
+                case "$diff" in
+                    *"No pending project config"*|"") ok "project config is applied" ;;
+                    *) note "project config has changes not applied yet: run just update" ;;
+                esac
+            fi
+        else
+            fail "Craft isn't installed, or the database doesn't answer: run just setup (see ddev craft install/check)"
+        fi
+    fi
+fi
+
 # ---- WordPress
 if [ "$(project_type)" = "wordpress" ]; then
     docroot=$(wp_docroot)

@@ -30,6 +30,30 @@ case "$(project_type)" in
         ddev artisan optimize:clear
         link_storage
         ;;
+    craftcms)
+        # Only DDEV's own database (db, or db:<port>), as Craft resolves its connection (a DSN
+        # or the server settings), and only a local environment: CRAFT_ENVIRONMENT is free text,
+        # so anything but dev, development, local or unset is refused.
+        db_host="" env_type=""
+        read -r db_host env_type < <(craft_db_and_env) || true
+        case "$db_host" in
+            db|db:[0-9]*) ;;
+            *) echo "Craft's database host is \"${db_host:-unknown}\", not DDEV's database (db): just reset changes the local database only. Nothing changed." >&2; exit 1 ;;
+        esac
+        case "$env_type" in
+            dev|development|local|-) ;;
+            *) echo "Craft's environment is \"${env_type:-unknown}\": just reset runs on a dev, development or local environment only. Nothing changed." >&2; exit 1 ;;
+        esac
+        confirm_target reset "the local Craft database: everything in it is deleted, data entered by hand included, then installed again${SEED_COMMAND:+ with demo data}"
+        run_hook reset before "$@"
+        RECIPE_CLEANUP=start_daemons
+        stop_daemons
+        ddev snapshot --name "before-reset-$(date +%Y%m%d-%H%M%S)"
+        ddev craft db/drop-all-tables --interactive=0
+        craft_install
+        if [ -n "$SEED_COMMAND" ]; then seed_database; fi
+        ddev craft clear-caches/all --interactive=0
+        ;;
     wordpress)
         # Only DDEV's own database (db, or db:<port>): a site's settings could point somewhere
         # else. A production or staging environment type refuses even there.

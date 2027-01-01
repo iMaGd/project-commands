@@ -20,6 +20,9 @@ ensure_started
 if [ "$(project_type)" = "laravel" ] && [ ! -f .env ] && [ -f "$ENV_TEMPLATE" ]; then
     cp "$ENV_TEMPLATE" .env
 fi
+if [ "$(project_type)" = "craftcms" ] && [ ! -f .env ] && [ -n "$(craft_env_template)" ]; then
+    cp "$(craft_env_template)" .env
+fi
 ensure_ssh
 run_hook setup before "$@"
 mutagen_sync
@@ -39,13 +42,34 @@ case "$(project_type)" in
         link_storage
         publish_package_assets
         ;;
+    craftcms)
+        [ -f .env ] || { echo "No settings template to copy to .env (.env.example.dev): add it, or set ENV_TEMPLATE in scripts/profile.env." >&2; exit 1; }
+        # The key is never printed: only where it went.
+        if ! grep -q '^CRAFT_SECURITY_KEY=.' .env; then
+            ddev craft setup/keys --interactive=0 >/dev/null </dev/null
+            echo "Generated the app ID and security key in .env."
+        fi
+        # A first run is a Craft that isn't installed yet. When the database can't be reached,
+        # the install fails and setup stops.
+        if craft_installed; then
+            ddev craft up --interactive=0
+        else
+            craft_install
+            echo "Admin sign-in: CRAFT_ADMIN_USER and CRAFT_ADMIN_PASSWORD in scripts/profile.env."
+            if [ -n "$seed" ] && [ -n "$SEED_COMMAND" ]; then seed_database; fi
+        fi
+        ;;
     wordpress)
         wp_ensure_core
         wp_link_plugin
         # A first run is a site that isn't installed yet. When the database can't be reached,
         # the install fails and setup stops.
         first=""
-        ddev wp core is-installed 2>/dev/null </dev/null || { wp_install; first=1; }
+        ddev wp core is-installed 2>/dev/null </dev/null || {
+            wp_install
+            echo "Admin sign-in: WP_ADMIN_USER and WP_ADMIN_PASSWORD in scripts/profile.env."
+            first=1
+        }
         wp_activate_plugins
         if [ -n "$first" ] && [ -n "$seed" ] && [ -n "$SEED_COMMAND" ]; then seed_database; fi
         ;;

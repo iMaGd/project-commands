@@ -21,6 +21,10 @@ case "$(project_type)" in
         ddev artisan optimize:clear
         publish_package_assets
         ;;
+    craftcms)
+        ddev craft up --interactive=0
+        ddev craft clear-caches/all --interactive=0
+        ;;
     wordpress)
         wp_ensure_core
         wp_link_plugin

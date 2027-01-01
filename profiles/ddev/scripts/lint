@@ -11,6 +11,11 @@ case "$(project_type)" in
         ddev exec vendor/bin/pint --test
         if [ -x vendor/bin/phpstan ]; then ddev exec vendor/bin/phpstan analyse --no-progress; fi
         ;;
+    craftcms)
+        [ -x vendor/bin/ecs ] || { echo "No vendor/bin/ecs: composer require --dev craftcms/ecs, with an ecs.php." >&2; exit 1; }
+        ddev exec vendor/bin/ecs check
+        if [ -x vendor/bin/phpstan ]; then ddev exec vendor/bin/phpstan analyse --no-progress; fi
+        ;;
     wordpress)
         [ -x vendor/bin/phpcs ] || { echo "No vendor/bin/phpcs: composer require --dev wp-coding-standards/wpcs, with a phpcs.xml.dist." >&2; exit 1; }
         ddev exec vendor/bin/phpcs $(wp_phpcs_args)

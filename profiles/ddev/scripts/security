@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # just security [code|secrets|deps|config], DDEV profile. Reports only; never changes a file.
-# Covered: deps for any project; code and config for Laravel and WordPress. secrets needs the project's own scanner.
+# Covered: deps for any project; code and config for Laravel, WordPress and Craft CMS. secrets needs the project's own scanner.
 # A line accepted on purpose carries a comment with "security-ok:" (or a marker listed in
 # SECURITY_OK_MARKERS) followed by the reason; it is skipped. SECURITY_PATHS adds folders to the code scan.
 # High and medium findings fail the run, so just check stops on them; low ones are reported only.
@@ -48,6 +48,33 @@ if [ -n "$writing_baseline" ]; then
     : > "$baseline_new"
 fi
 secrets_found=0
+
+# Settings files committed to git, other than templates (.env.example, .env.example.dev). DDEV's
+# own .ddev/.env* files hold local values: they count only when one holds a key, secret, token or
+# password with a value. The one value accepted is DDEV's local "db", for database variables only.
+committed_env_files() {
+    local f
+    { git ls-files 2>/dev/null || true; } | { grep -E '(^|/)\.env(\..+)?$' || true; } | { grep -vE '\.env\.example' || true; } |
+        while read -r f; do
+            case "$f" in
+                .ddev/*)
+                    awk -F= 'toupper($1) ~ /(KEY|SECRET|TOKEN|PASSWORD)/ { v = substr($0, index($0, "=") + 1); gsub(/^["'"'"']|["'"'"']$/, "", v);
+                             if (v != "" && !(v == "db" && toupper($1) ~ /^(CRAFT_)?DB_/)) found = 1 } END { exit !found }' "$f" 2>/dev/null && echo "$f" ;;
+                *) echo "$f" ;;
+            esac
+        done
+    return 0
+}
+
+# Private keys committed under .ddev/ (homeadditions is copied into the container's home). Every
+# project type; a secret, never baselined.
+ddev_key_files() {
+    local f
+    while read -r f; do
+        [ -n "$f" ] && finding high key-committed "$f" "A private key is committed: remove it from git and replace the key." secret
+    done < <({ git ls-files .ddev 2>/dev/null || true; } | { grep -E '(^|/)(id_rsa|id_dsa|id_ecdsa|id_ed25519)$|\.(pem|key|p12|pfx)$' || true; })
+    return 0
+}
 
 # Leave out lines marked as accepted on purpose: security-ok: or a marker in SECURITY_OK_MARKERS
 # (separated by commas), followed by a reason. A marker with nothing after it doesn't count.
@@ -169,7 +196,7 @@ config_laravel() {
     # Settings files committed to git, other than the example.
     while read -r f; do
         [ -n "$f" ] && finding high env-committed "$f" "A settings file is committed: remove it from git and rotate its keys." secret
-    done < <(git ls-files 2>/dev/null | grep -E '(^|/)\.env(\..+)?$' | grep -vE '\.env\.example$' || true)
+    done < <(committed_env_files)
 
     line=$(grep -nE '^APP_KEY=.+' .env.example 2>/dev/null | cut -d: -f1 || true)
     [ -n "$line" ] && finding high app-key-example ".env.example:$line" "A key in .env.example: leave APP_KEY empty." secret
@@ -274,8 +301,58 @@ config_wordpress() {
     return 0
 }
 
+# ---- Craft CMS
+
+code_craftcms() {
+    local src=(modules src config) extra
+    for extra in $SECURITY_PATHS; do src+=("$extra"); done
+    report < <(
+        scan high sql-raw "Raw SQL built from a variable: pass values as parameters." \
+            '(createCommand|->where|->andWhere|->orWhere)\(\s*("[^"]*\$|[^,)]*\.\s*\$)' "${src[@]}"
+        scan high shell-exec "A shell command or eval with a variable: avoid it, or escape every argument." \
+            '(^|[^A-Za-z_>:])(eval|exec|shell_exec|system|passthru|proc_open|popen)\([^)]*\$' "${src[@]}"
+        scan high unserialize "unserialize on data that may come from outside: use JSON." \
+            '(^|[^A-Za-z_])unserialize\(' "${src[@]}"
+        scan low weak-hash "A weak hash: Craft::\$app->security for passwords, hash('sha256', …) otherwise." \
+            '(^|[^A-Za-z_>:])(md5|sha1)\(' "${src[@]}"
+    )
+    # Twig: output marked safe with |raw.
+    if [ -d templates ]; then
+        report < <({ grep -rnE --include='*.twig' --include='*.html' '\{\{[^}]*\|\s*raw' templates 2>/dev/null || true; } | accepted_out |
+            while IFS=: read -r file line _; do
+                printf 'medium\ttwig-raw\t%s:%s\t%s\n' "$file" "$line" "Output not escaped (|raw): drop it unless the value is trusted HTML."
+            done)
+    fi
+}
+
+config_craftcms() {
+    local f line
+    while read -r f; do
+        [ -n "$f" ] && finding high env-committed "$f" "A settings file is committed: remove it from git and rotate its keys." secret
+    done < <(committed_env_files)
+
+    for f in $(git ls-files 2>/dev/null | grep -E '(^|/)\.env\.example' || true); do
+        line=$(grep -nE '^CRAFT_SECURITY_KEY=.+' "$f" | cut -d: -f1 | head -n 1 || true)
+        [ -n "$line" ] && finding high app-key-example "$f:$line" "A security key in a settings template: leave CRAFT_SECURITY_KEY empty." secret
+    done
+
+    if [ -f .env.example.production ]; then
+        line=$(grep -nE '^CRAFT_DEV_MODE=(true|1)' .env.example.production | accepted_out | cut -d: -f1 || true)
+        [ -n "$line" ] && finding high debug-default ".env.example.production:$line" "Dev mode on in the production template: set CRAFT_DEV_MODE=false."
+        line=$(grep -nE '^CRAFT_ALLOW_ADMIN_CHANGES=(true|1)' .env.example.production | accepted_out | cut -d: -f1 || true)
+        [ -n "$line" ] && finding medium admin-changes ".env.example.production:$line" "Admin changes allowed in production: set CRAFT_ALLOW_ADMIN_CHANGES=false, and change settings through project config."
+    fi
+    if [ -f config/general.php ]; then
+        line=$(grep -nE "(->devMode\(\s*true\s*\)|'devMode'\s*=>\s*true)" config/general.php | accepted_out | cut -d: -f1 | head -n 1 || true)
+        [ -n "$line" ] && finding high debug-default "config/general.php:$line" "Dev mode always on: read it from the environment (CRAFT_DEV_MODE)."
+        line=$(grep -nE "(->allowAdminChanges\(\s*true\s*\)|'allowAdminChanges'\s*=>\s*true)" config/general.php | accepted_out | cut -d: -f1 | head -n 1 || true)
+        [ -n "$line" ] && finding medium admin-changes "config/general.php:$line" "Admin changes always allowed: read it from the environment (CRAFT_ALLOW_ADMIN_CHANGES)."
+    fi
+    return 0
+}
+
 covered() {
-    case "$(project_type)" in laravel|wordpress) return 0 ;; esac
+    case "$(project_type)" in laravel|wordpress|craftcms) return 0 ;; esac
     echo "just security $1 has no section for DDEV project type \"$(project_type)\": add one to scripts/security." >&2
     failing=$((failing + 1))
     return 1
@@ -285,7 +362,7 @@ run() {
     case "$1" in
         deps)    echo "== deps"; deps ;;
         code)    covered code && { echo "== code"; "code_$(project_type)"; } ;;
-        config)  covered config && { echo "== config"; "config_$(project_type)"; } ;;
+        config)  covered config && { echo "== config"; ddev_key_files; "config_$(project_type)"; } ;;
         secrets) echo "just security secrets isn't covered by the DDEV profile: add a scanner to scripts/security." >&2
                  failing=$((failing + 1)) ;;
         *)       echo "Unknown part \"$1\": use code, secrets, deps or config." >&2; exit 1 ;;
@@ -319,7 +396,7 @@ fi
 
 if [ "$#" -eq 0 ]; then
     run deps
-    if [ "$(project_type)" = "laravel" ] || [ "$(project_type)" = "wordpress" ]; then
+    if covered code 2>/dev/null; then
         run code
         run config
         echo "Not covered by the DDEV profile: secrets." >&2

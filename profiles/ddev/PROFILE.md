@@ -1,6 +1,6 @@
 # DDEV profile
 
-Follows project-commands v0.7.1.
+Follows project-commands v0.8.0.
 
 Scripts for projects that run locally in [DDEV](https://ddev.readthedocs.io). The recipe names and their meanings are the ones in [SPEC.md](../../SPEC.md); only what runs underneath is filled in.
 
@@ -45,6 +45,7 @@ The scripts read the project type from `type:` in `.ddev/config.yaml`. A recipe 
 | `WP_PLUGINS` | Empty | WordPress: other plugins to activate in the local site, separated by spaces; installed from the plugin directory when missing |
 | `WP_TITLE`, `WP_ADMIN_USER`, `WP_ADMIN_PASSWORD`, `WP_ADMIN_EMAIL` | `Local site`, `admin`, `admin`, `admin@example.com` | WordPress: the local site's install. For the local site only, never a real password: anyone who reaches the site (through `ddev share`) can sign in with it |
 | `WP_TESTS_DB` | `wordpress_test` | WordPress: the tests' own database |
+| `CRAFT_ADMIN_USER`, `CRAFT_ADMIN_PASSWORD`, `CRAFT_ADMIN_EMAIL`, `CRAFT_SITE_NAME` | `admin`, `password`, `admin@example.com`, `Local site` | Craft CMS: the local install. For the local site only, never a real password. Craft needs six characters at least |
 | `RELEASE_COMMAND` | Empty | Builds the release package (see Releases); it gets `RELEASE_PACKAGE` and the rest |
 | `RELEASE_DIR` | `releases` | Where release packages go |
 | `SECURITY_PATHS` | Empty | Extra folders for `just security code`; patterns work (`packages/*/src`) |
@@ -160,6 +161,28 @@ Not covered: Bedrock (`type: wp-bedrock`), and a theme repository.
 
 `optimize` and `db migrate`/`seed` have no WordPress section.
 
+**Craft CMS** (`type: craftcms`)
+
+Covered: a site repository, with Craft at the project's root. A standalone plugin repository isn't covered yet (see Not covered).
+
+| Recipe | Runs |
+| --- | --- |
+| `just doctor` | Also: `.env` or a template present, `CRAFT_SECURITY_KEY` set; and, while the project runs, `storage` writable, PHP and its extensions matching `composer.json`, Craft installed (`craft install/check`), and a note when the project config has changes not applied yet |
+| `just setup [--no-seed]` | Also: `.env` from `ENV_TEMPLATE`, else Craft's `.env.example.dev`, when missing; the app ID and security key when `CRAFT_SECURITY_KEY` is empty (`craft setup/keys`, whose output isn't shown: the key is never printed). When Craft isn't installed yet, `craft install/craft` with the demo admin (`CRAFT_ADMIN_USER`, `CRAFT_ADMIN_PASSWORD`), which applies the project config, then `SEED_COMMAND` unless `--no-seed`; otherwise `craft up` (migrations and project config). When the database can't be reached, the install fails and `setup` stops |
+| `just update` | Also: `craft up`, then `craft clear-caches/all` |
+| `just reset` | Refuses unless Craft's database host is DDEV's (`db`, or `db:<port>`), read from the connection Craft resolves (a DSN or the server settings), and unless Craft's environment is `dev`, `development`, `local` or unset. `CRAFT_ENVIRONMENT` is free text, so any other value (`prod`, `live`, `stage`) refuses. Then asks; stops the DDEV daemons; a snapshot; `craft db/drop-all-tables`; the install as in `setup`; `SEED_COMMAND` when set; the caches cleared; the daemons started again, even when a step failed |
+| `just test [args]` | Pest, else PHPUnit, else Codeception, from `vendor/bin`, unless `TEST_COMMAND` is set |
+| `just format` | ECS with `--fix` (`craftcms/ecs`, with the project's `ecs.php`) |
+| `just lint` | ECS, then PHPStan when it is installed |
+| `just console` | `craft shell` |
+| `just clear [part]` | `craft clear-caches/all`, or `cache` (data caches) or `templates` (compiled templates) |
+| `just db migrate` / `seed` | `craft migrate/all`; `SEED_COMMAND`, since Craft has no seeding of its own |
+| `just logs` | The newest three files in `storage/logs` (Craft names them by date), as they are when the command starts |
+| `just security code` | A scan of `modules`, `src`, `config` and `SECURITY_PATHS`: SQL built from a variable (`createCommand`, `where`), shell commands or `eval` with a variable, `unserialize`, weak hashes; and `|raw` in Twig templates |
+| `just security config` | Committed settings files, a security key in a settings template, dev mode or admin changes on in `.env.example.production`, and dev mode or admin changes always on in `config/general.php` |
+
+`optimize` has no Craft section.
+
 **Releases.** The package goes to `RELEASE_DIR` (`releases/`; git must ignore it). `RELEASE_COMMAND` runs on the host, from the DDEV folder, with `RELEASE_VERSION`, `RELEASE_SLUG`, `RELEASE_DIR` and `RELEASE_PACKAGE` (`<dir>/<folder>-<version>.zip`) set. It should write the zip to `RELEASE_PACKAGE`; when it keeps its own file name, the one new zip in `RELEASE_DIR` is taken, and several new zips stop the release. Build steps the default packing needs (none, usually) go in `release.before`.
 
 **Tests on an old PHP.** A plugin that supports PHP 7.4 needs PHPUnit 7 to 9 with `yoast/phpunit-polyfills`, the versions the WordPress test library accepts; a newer PHPUnit pulled in later won't run there. Run that PHP in CI; `just doctor` notes when DDEV's PHP is newer than the plugin's `Requires PHP`.
@@ -179,6 +202,9 @@ The storage link is relative when `symfony/filesystem` is installed, and absolut
 - **Each finding names its rule,** a stable id in brackets: `high    [unserialize] app/Old.php:2  …`. Rewording the advice in a later version changes no id.
 - **A baseline accepts an older codebase's existing findings at once.** Set `SECURITY_BASELINE` (for example `security-baseline.tsv`, relative to the DDEV folder) and run `just security --baseline`. It prints what it accepted, by severity, and writes one line per file, rule and line: the file, the rule id, a SHA-256 of the line's trimmed text, and how many identical lines it accepts. The line's text itself is never written, so the committed file can't copy a secret from the code. No line numbers: moving code or editing other lines keeps a finding accepted, while editing the line, or adding one more identical line than the count, shows it again.
 - **The baseline is committed, reviewed like code, and written again only on purpose.** `--baseline` refuses when the file exists. `just security --baseline --update` rewrites it and lists each change with its count (`+1`, `-1`), so the commit's reviewer sees what was accepted. `just security` counts the accepted findings, and, when both `code` and `config` ran, the entries no longer found, so the file can shrink; neither fails the run.
+- **Private keys committed under `.ddev/`** (`id_rsa`, `id_ed25519`, `id_ecdsa`, `*.pem`, `*.key`, `*.p12`) are a high finding for every project type (`key-committed`): `homeadditions` is copied into the container's home. Like other committed secrets, they are never accepted by the baseline.
+- **Secrets are never printed.** `doctor`, `security` and `setup` name the settings (`CRAFT_SECURITY_KEY`, `WP_ADMIN_PASSWORD`, `CRAFT_ADMIN_PASSWORD`), never their values.
+- **DDEV's own `.ddev/.env*` files** hold local values, so they count as committed settings only when one holds a key, secret, token or password with a value. The one value accepted is DDEV's local `db`, and only for database variables (`DB_*`, `CRAFT_DB_*`): an `API_TOKEN` of `db` still counts.
 - **Committed secrets are never accepted:** a committed settings file, a key in `.env.example`, a password or key in `wp-config*.php`. `--baseline` prints them and exits 1. A project with keys in git adopts `just security` strictly only after removing and rotating them, which is its owner's work.
 - **"Nothing forces HTTPS" has a folder and no line,** so the baseline keeps it with an empty text. When the edge (a CDN or proxy) enforces HTTPS, set `HTTPS_AT_EDGE=yes` instead.
 - **Other audits keep their own baselines.** A project that runs another audit tool (from `lint.local`, say) keeps that tool's own accepted list; this baseline covers only the profile's scans.
@@ -187,7 +213,7 @@ The storage link is relative when `symfony/filesystem` is installed, and absolut
 
 ## Adding a framework
 
-Each script that depends on the framework has a `case "$(project_type)"` with one section per DDEV project type. To cover another type (for example `craftcms`), add a section to each of those scripts and a table to this file. Until then, those recipes stop and name the script to add it to.
+Each script that depends on the framework has a `case "$(project_type)"` with one section per DDEV project type. To cover another type (for example `drupal`), add a section to each of those scripts and a table to this file. Until then, those recipes stop and name the script to add it to.
 
 ## Not covered
 
@@ -195,6 +221,7 @@ These stay the project's own scripts, as the spec says for profiles:
 
 - Remote groups: `deploy`, `infra`, `edge`, `servers`, `publish`, `upload`, and `just clear <env>`.
 - Data from an environment: `just pull <env>`, `just fetch`, `just pull front`. A project that always needs `just pull front` calls it from its `setup.local` and `update.local` hooks.
-- `just security secrets`, and `code` and `config` outside Laravel and WordPress: add the project's scanners to `scripts/security`.
+- `just security secrets`, and `code` and `config` outside Laravel, WordPress and Craft CMS: add the project's scanners to `scripts/security`.
 - `just release tag`, and `just release` without `RELEASE_COMMAND` outside a WordPress plugin repository.
+- A standalone Craft CMS plugin repository. An outline for when one is needed: the local site requires the plugin as a Composer path repository (symlinked), and `setup` runs `craft plugin/install <handle>` with the handle from `extra.handle` in the plugin's `composer.json`; `release` runs the checks only, since a Craft plugin ships as a Composer package from a tag, with no zip; `publish` is the tag push; Craft versions are covered by a CI matrix. A plugin developed inside a larger repository (path repositories in a packages folder) uses the site layout.
 - Upgrading with Yarn 2 or later, which upgrades by package name: `ddev exec yarn up <package>`.

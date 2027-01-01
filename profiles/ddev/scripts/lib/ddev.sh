@@ -46,6 +46,10 @@ load_settings
 : "${WP_ADMIN_PASSWORD:=admin}"
 : "${WP_ADMIN_EMAIL:=admin@example.com}"
 : "${WP_TESTS_DB:=wordpress_test}"
+: "${CRAFT_ADMIN_USER:=admin}"
+: "${CRAFT_ADMIN_PASSWORD:=password}"
+: "${CRAFT_ADMIN_EMAIL:=admin@example.com}"
+: "${CRAFT_SITE_NAME:=Local site}"
 : "${RELEASE_COMMAND:=}"
 : "${SECURITY_BASELINE:=}"
 : "${RELEASE_DIR:=releases}"
@@ -458,6 +462,12 @@ app_log_command() {
         else
             echo "ddev exec tail -n 20 -F storage/logs/laravel.log"
         fi
+    elif [ "$(project_type)" = "craftcms" ]; then
+        # Craft writes dated logs (web-<date>.log, console-<date>.log): follow the newest three,
+        # as they are when the command starts. No logs yet: the web container's log.
+        local files
+        files=$(cd storage/logs 2>/dev/null && ls -t -- *.log 2>/dev/null | head -n 3 | sed 's|^|storage/logs/|' | tr '\n' ' ')
+        if [ -n "$files" ]; then echo "ddev exec tail -n 20 -F $files"; else echo "ddev logs --follow --tail 20"; fi
     elif [ "$(project_type)" = "wordpress" ]; then
         local docroot
         docroot=$(wp_docroot)
@@ -580,4 +590,32 @@ wp_phpcs_args() {
         [ -f "$f" ] && { [ -n "$skip" ] && echo "--ignore=$skip"; return 0; }
     done
     echo "--standard=WordPress --extensions=php --ignore=vendor/*,node_modules/*${skip:+,$skip} ."
+}
+
+# ---- Craft CMS ---------------------------------------------------------------------------------
+
+# The settings template: ENV_TEMPLATE, else Craft's own .env.example.dev.
+craft_env_template() {
+    if [ -f "$ENV_TEMPLATE" ]; then echo "$ENV_TEMPLATE"; elif [ -f .env.example.dev ]; then echo .env.example.dev; fi
+    return 0
+}
+
+craft_installed() {
+    ddev craft install/check >/dev/null 2>&1 </dev/null
+}
+
+# Install Craft with the demo admin. With a project config in config/project, the install
+# applies it.
+craft_install() {
+    local url
+    url=$(ddev exec 'printf %s "$DDEV_PRIMARY_URL"' </dev/null)
+    ddev craft install/craft --interactive=0 --username="$CRAFT_ADMIN_USER" --password="$CRAFT_ADMIN_PASSWORD" \
+        --email="$CRAFT_ADMIN_EMAIL" --site-name="$CRAFT_SITE_NAME" --site-url="$url" --language=en </dev/null
+}
+
+# "<database host> <environment>" as Craft itself sees them (config/db.php can override the
+# environment's settings). Empty when Craft can't start.
+craft_db_and_env() {
+    ddev exec 'php -r '"'"'require "bootstrap.php"; $app = require CRAFT_VENDOR_PATH . "/craftcms/cms/bootstrap/console.php";
+        preg_match("/host=([^;]+)/", $app->getDb()->dsn, $m); echo ($m[1] ?? "-"), " ", ($app->env ?: "-");'"'" 2>/dev/null </dev/null || true
 }
