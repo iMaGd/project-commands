@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.10.0 (draft)
+
+Environments, deploys and settings. The owner decided the items marked **(owner's decision)**; the rest follow the review of the projects that adopt the spec, approved by the owner's reviewer.
+
+- **(owner's decision)** One settings file: `scripts/settings.env`, committed, with a profile's settings in their own marked section. `scripts/settings.local.env` (git-ignored) overrides it on one machine; a committed `scripts/settings.local.env.example` lists the keys a fresh clone must fill in. Secrets never go in either.
+- **(owner's decision)** Host names and addresses never go in the repository: settings name an SSH alias that `~/.ssh/config` maps, and CI supplies the same alias. `just doctor` flags a settings value that looks like an IP address or host name.
+- **(owner's decision)** DDEV profile: **`scripts/profile.env` is renamed `scripts/settings.env`**, with the profile's settings under `# ==== DDEV profile`. No project had adopted it yet, so this rename ships in a minor version. `just doctor` fails while a `scripts/profile.env` is left.
+- A deploy tool's own configuration files (one per environment under `deploy/`, for example) are out of scope, under the same no-secrets, no-hosts rule.
+- A tool's own environment names are mapped in settings (`TOOL_ENV_PROD=production`), and CI environment names too (`CI_ENV_PROD=production`). A missing mapping refuses; a script never falls back to the tool's default. A tool environment with no counterpart maps to `stage` only if it touches no production system. `infra` targets other than environments are listed in settings, ask like `prod`, and must have a module folder.
+- **(owner's decision)** A laptop deploy to `stage` may ship uncommitted changes, with a marker in the release name. `prod`, `preprod` and every CI deploy refuse them.
+- `just deploy <env>` may start the project's protected CI deploy. It shows the commit and the pipeline before the `prod` question, and refuses when the commit isn't pushed, the tree differs from it, or it isn't the tip of the deploy branch. The CI token is a secret; `doctor` says when it's missing. A step a project doesn't offer says so and exits 1.
+- New step: `just deploy <env> diagnose` gathers evidence after an incident into a git-ignored `reports/` folder, changing nothing remote. It records metadata, never values, and says what it couldn't gather. Reports aren't scrubbed and stay out of git and synced folders. **(owner's decision)** When a project declares `prod` private, it redacts identities and counts what it redacted.
+- Template: `scripts/settings.env`, `scripts/settings.local.env.example`, `.gitignore`, and `scripts/lib/settings.sh` (reads the settings; `tool_env`, `check_infra_target`, `settings_host_values`). `confirm.sh` reads the `CI_ENV_<TARGET>` mapping.
+
 ## 0.9.0 (draft)
 
 Safety rules. The owner decided the items marked **(owner's decision)**; the rest follow the review of the projects that adopt the spec, approved by the owner's reviewer.

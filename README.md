@@ -75,7 +75,7 @@ just db import <file>     import a fetched database copy
 
 ```
 just deploy <env>                    deploy (asks on prod)
-just deploy <env> plan|rollback|releases|env-setup|env|logs|status|backup|restore-test
+just deploy <env> plan|rollback|releases|env-setup|env|logs|status|diagnose|backup|restore-test
 just deploy <env> run "<command>"    one command on the deployed app
 just deploy build                    build the deploy package only
 just infra <target> init|plan|apply|output|validate|raw
@@ -130,7 +130,8 @@ A profile fills in the scripts for one local stack. The recipe names never chang
 ## Adopting it
 
 - **Copy once, then own it.** just can't import a file from a URL, and a copied justfile works on a fresh clone before anything is installed.
-- **Say which version you follow** in the comment at the top of your justfile: `# Follows project-commands v0.9.0`.
+- **Settings live in `scripts/settings.env`,** committed and free of secrets and hosts. `scripts/settings.local.env` overrides it on one machine; merge `templates/.gitignore` into yours so it, and the `releases/`, `dumps/` and `reports/` folders, stay out of git.
+- **Say which version you follow** in the comment at the top of your justfile: `# Follows project-commands v0.10.0`.
 - **Point your agents at it.** Add a line to your `AGENTS.md` or `CLAUDE.md` linking to the version of `SPEC.md` you follow.
 - **Keep it out of production.** The justfile and `scripts/` are development tools: leave them out of your deploy package (for example with `export-ignore` in `.gitattributes`).
 
@@ -141,7 +142,8 @@ A profile fills in the scripts for one local stack. The recipe names never chang
 | `SPEC.md` | The naming rules and every shared command |
 | `AGENTS.md` | How the spec came about and how to maintain it, for people and AI agents |
 | `templates/justfile` | Every shared recipe, each calling its script |
-| `templates/scripts/` | A stub per recipe, plus `lib/confirm.sh` for typed confirmation |
+| `templates/scripts/` | A stub per recipe, `settings.env` and `settings.local.env.example`, plus `lib/confirm.sh` for typed confirmation and `lib/settings.sh` to read the settings |
+| `templates/.gitignore` | What every project keeps out of git |
 | `examples/containers/` | Scripts for a project whose services run in containers |
 | `examples/npm-only/` | Scripts for a project with a package manager alone |
 | `examples/plugin/` | Release and publish scripts for a plugin |

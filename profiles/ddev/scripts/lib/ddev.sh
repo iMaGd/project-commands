@@ -9,21 +9,9 @@ SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO_ROOT="$(cd "$SCRIPTS_DIR/.." && pwd)"
 export SCRIPTS_DIR REPO_ROOT
 
-# Read scripts/profile.env (KEY=value lines). A variable already set in the environment wins.
-load_settings() {
-    [ -f "$SCRIPTS_DIR/profile.env" ] || return 0
-    local line key value
-    while IFS= read -r line || [ -n "$line" ]; do
-        case "$line" in ''|'#'*) continue ;; esac
-        key="${line%%=*}"
-        value="${line#*=}"
-        # Quotes that wrap the whole value are dropped; quotes inside it are kept.
-        case "$value" in \"*\") value="${value#\"}"; value="${value%\"}" ;; esac
-        case "$key" in *[!A-Z0-9_]*|'') echo "scripts/profile.env: can't read \"$line\"." >&2; exit 1 ;; esac
-        [ -n "${!key+x}" ] || export "$key=$value"
-    done < "$SCRIPTS_DIR/profile.env"
-}
-load_settings
+# Read scripts/settings.env, then scripts/settings.local.env (the template's lib/settings.sh).
+# A variable already set in the environment wins.
+source "$SCRIPTS_DIR/lib/settings.sh"
 : "${ENV_TEMPLATE:=.env.example}"
 : "${FRONT_SCRIPTS:=dev}"
 : "${DEV_QUEUES:=default}"
@@ -60,7 +48,7 @@ load_settings
 # move to the folder DDEV registered for it.
 require_project() {
     enter_ddev_root
-    [ -f .ddev/config.yaml ] || { echo "No .ddev/config.yaml in $PWD: run ddev config first, or set DDEV_ROOT in scripts/profile.env." >&2; exit 1; }
+    [ -f .ddev/config.yaml ] || { echo "No .ddev/config.yaml in $PWD: run ddev config first, or set DDEV_ROOT in scripts/settings.env." >&2; exit 1; }
     enter_approot
 }
 

@@ -39,7 +39,7 @@ if [ -n "$SECURITY_BASELINE" ]; then
     : > "$baseline_seen"
 fi
 if [ -n "$writing_baseline" ]; then
-    [ -n "$SECURITY_BASELINE" ] || { echo "Set SECURITY_BASELINE in scripts/profile.env to the file to write, for example security-baseline.tsv." >&2; exit 1; }
+    [ -n "$SECURITY_BASELINE" ] || { echo "Set SECURITY_BASELINE in scripts/settings.env to the file to write, for example security-baseline.tsv." >&2; exit 1; }
     [ "$#" -eq 0 ] || { echo "just security --baseline takes no parts: it covers code and config." >&2; exit 1; }
     if [ -f "$SECURITY_BASELINE" ] && [ -z "$updating" ]; then
         echo "$SECURITY_BASELINE exists: just security --baseline --update rewrites it and shows what changes. Nothing changed." >&2

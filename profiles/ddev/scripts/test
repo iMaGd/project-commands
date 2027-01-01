@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # just test [args], DDEV profile: the tests, run the way CI runs them. TEST_COMMAND in
-# scripts/profile.env replaces the default (another database, a DDEV test command); it gets the
+# scripts/settings.env replaces the default (another database, a DDEV test command); it gets the
 # arguments. Runs scripts/test.before first and scripts/test.local last.
 set -euo pipefail
 cd "$(dirname "$0")/.."

@@ -1,6 +1,6 @@
 # DDEV profile
 
-Follows project-commands v0.9.0.
+Follows project-commands v0.10.0.
 
 Scripts for projects that run locally in [DDEV](https://ddev.readthedocs.io). The recipe names and their meanings are the ones in [SPEC.md](../../SPEC.md); only what runs underneath is filled in.
 
@@ -16,16 +16,19 @@ Scripts for projects that run locally in [DDEV](https://ddev.readthedocs.io). Th
 
 ## Adopting it
 
-1. Copy `templates/justfile` and `templates/scripts/` into the project root.
-2. Copy `profiles/ddev/scripts/` over `scripts/`. It adds `scripts/lib/ddev.sh`, `scripts/profile.env`, and replaces the stubs it fills in.
-3. Set what differs in `scripts/profile.env`.
+1. Copy `templates/justfile` and `templates/scripts/` into the project root, and merge `templates/.gitignore` into the project's `.gitignore`.
+2. Copy `profiles/ddev/scripts/` over `scripts/`. It adds `scripts/lib/ddev.sh`, replaces `scripts/settings.env` with one that adds the DDEV section, and replaces the stubs it fills in.
+3. Set what differs in `scripts/settings.env`.
 4. Run `just doctor`, then `just setup`.
 
 The scripts read the project type from `type:` in `.ddev/config.yaml`. A recipe with no section for that type stops and names the script to add one to.
 
 ## Settings
 
-`scripts/profile.env` holds the project's settings, one `KEY=value` per line. Commit it: it holds no secrets. A variable set in the environment wins over the file, for one run: `FRONT_SCRIPTS=dev just dev front`.
+`scripts/settings.env` holds the project's settings, one `KEY=value` per line; the profile's are in the section under `# ==== DDEV profile`. Commit it: it holds no secrets, hosts or addresses. `scripts/settings.local.env` (git-ignored) overrides it on one machine. A variable set in the environment wins over both, for one run: `FRONT_SCRIPTS=dev just dev front`.
+
+- **Copying a newer profile version** replaces `scripts/settings.env`. Keep the project's copy, and add the keys the new version's DDEV section brings.
+- **`just doctor` checks the settings** without printing their values: a value that looks like an IP address or host name fails, and so does a key `scripts/settings.local.env.example` lists that `scripts/settings.local.env` doesn't set. A leftover `scripts/profile.env` (the name before 0.10.0) fails too.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |

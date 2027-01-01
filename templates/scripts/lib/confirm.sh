@@ -4,9 +4,11 @@
 #
 #   confirm_target <target> "<what changes>"
 #
+# Source lib/settings.sh first, so the CI_ENV_<TARGET> mappings are read.
+#
 # - CI passes without asking only when all of these hold: CI=true, no terminal, the CI system's
-#   own variable is set, the CI job's environment is named <target>, and HEAD is the commit CI
-#   is building. GitLab CI and GitHub Actions are known; on GitHub Actions the job sets
+#   own variable is set, the CI job's environment is <target> (or the name CI_ENV_<TARGET> maps
+#   it to in scripts/settings.env), and HEAD is the commit CI is building. GitLab CI and GitHub Actions are known; on GitHub Actions the job sets
 #   CI_ENVIRONMENT_NAME to its environment's name. Debug tracing (which prints variables) stops.
 #   When only some of these hold, it says which failed and asks as below.
 # - CONFIRM=<target> passes only when it names that exact target; any other value stops.
@@ -18,7 +20,7 @@
 
 # Prints why CI can't pass without asking, or nothing when it can. Fails on debug tracing.
 ci_refusal() {
-    local target="$1" env_name="" commit="" head
+    local target="$1" env_name="" commit="" head ci_key ci_name
 
     if [ "${GITLAB_CI:-}" = "true" ]; then
         if [ "${CI_DEBUG_TRACE:-}" = "true" ] || [ "${CI_DEBUG_SERVICES:-}" = "true" ]; then
@@ -43,8 +45,10 @@ ci_refusal() {
         echo "CI=true, but this runs in a terminal"
         return 0
     fi
-    if [ "$env_name" != "$target" ]; then
-        echo "the CI job's environment is \"${env_name:-none}\", not $target"
+    ci_key="CI_ENV_$(printf '%s' "$target" | tr 'a-z-' 'A-Z_')"
+    ci_name="${!ci_key:-$target}"
+    if [ "$env_name" != "$ci_name" ]; then
+        echo "the CI job's environment is \"${env_name:-none}\", not $ci_name"
         return 0
     fi
     head="$(git rev-parse HEAD 2>/dev/null || true)"

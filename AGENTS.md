@@ -26,7 +26,7 @@ These came from the owner's review, one by one:
 - **`servers` group, action first:** `just servers <action> <target>` with `find`, `ping`, `run`, `patch`, `reboot`, `report`, `logs`, `diagnose`. The owner chose action first here because host names are open-ended; every other group stays target first. The owner picked the name `servers` over `hosts`, `fleet` and `nodes`.
 - **Provider-specific actions are flags:** `just servers reboot web-3 --ec2` (the owner's choice over `--hard` and `ec2-reboot`). Provider names never go in a command name.
 - **`diagnose`, not `diag`;** `status` is the quick health check, `diagnose` gathers evidence after an incident.
-- **Profiles live on `main` under `profiles/<name>/`,** not on branches that follow `main`. They fill in scripts for one local stack and never change a name. `profiles/ddev/` is a generic DDEV base with Laravel, WordPress and Craft CMS sections, picked from the project type in `.ddev/config.yaml`. Profiles share the repository's version. The DDEV profile reads `scripts/profile.env` and runs `scripts/<recipe>.local` hooks (owner's defaults, 0.5.0). Its one exception to "every tool runs inside DDEV" is the `store` part, which runs an app-store platform's command line on the host. The WordPress section (0.7.0) covers a plugin repository and a site repository, not Bedrock; the Craft CMS section came in 0.8.0; a raw artisan passthrough (`just artisan …`) stays out because it puts a tool in a recipe name.
+- **Profiles live on `main` under `profiles/<name>/`,** not on branches that follow `main`. They fill in scripts for one local stack and never change a name. `profiles/ddev/` is a generic DDEV base with Laravel, WordPress and Craft CMS sections, picked from the project type in `.ddev/config.yaml`. Profiles share the repository's version. The DDEV profile reads its section of `scripts/settings.env` (named `scripts/profile.env` before 0.10.0) and runs `scripts/<recipe>.local` hooks (owner's defaults, 0.5.0). Its one exception to "every tool runs inside DDEV" is the `store` part, which runs an app-store platform's command line on the host. The WordPress section (0.7.0) covers a plugin repository and a site repository, not Bedrock; the Craft CMS section came in 0.8.0; a raw artisan passthrough (`just artisan …`) stays out because it puts a tool in a recipe name.
 - **Minimum just version: 1.60.0.**
 
 ## Safety rules the spec carries
@@ -35,7 +35,7 @@ Remote changes name their target and the script asks by typing the target's name
 
 ## How to change things
 
-1. **Change `SPEC.md` first,** then `templates/justfile`, the script stubs, the examples and `README.md` so they all match.
+1. **Change `SPEC.md` first,** then `templates/justfile`, the script stubs, the examples and `README.md` so they all match. A profile's `scripts/settings.env` starts with a copy of `templates/scripts/settings.env`: change both.
 2. **Check the template** with `just --justfile templates/justfile --list` and a dry run such as `just --justfile templates/justfile -n deploy stage rollback --to 3`. Check scripts with `bash -n`.
 3. **Version with semantic versioning:** a renamed command or a changed meaning is a major version; a new command is a minor version; wording is a patch. Update the version at the top of `SPEC.md`, the comment at the top of `templates/justfile`, and `CHANGELOG.md`.
 4. **Propose before building.** The owner decides names. Suggest a change with a short reason, and make it after they agree.

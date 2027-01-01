@@ -1,6 +1,6 @@
 # Project commands
 
-Version 0.9.0 (draft)
+Version 0.10.0 (draft)
 
 Every project names its [`just`](https://just.systems) recipes the same way, whatever runs underneath, so anyone moving between projects types the same words.
 
@@ -49,6 +49,23 @@ reset:
 deploy +args:
     ./scripts/deploy "$@"
 ```
+
+## Settings and environments
+
+A project's settings that aren't secret live in one committed file, `scripts/settings.env`, one `KEY=value` per line. The scripts read it; the justfile never does.
+
+- **`scripts/settings.local.env` overrides it on one machine** and is git-ignored. A committed `scripts/settings.local.env.example` lists the keys a fresh clone must fill in. A variable set in the environment wins over both files, for one run.
+- **Secrets never go in either file.** They come from the environment, a secret store or the provider at run time.
+- **Host names and addresses never go in the repository.** Settings name an SSH alias (`app-prod`); `~/.ssh/config`, outside the repository, maps it to the host, and CI supplies the same alias. `just doctor` flags any settings value that looks like an IP address or a host name.
+- **A deploy tool's own configuration files** (for example one file per environment under `deploy/`) are out of scope: they stay the tool's. The same rule holds for them: no secrets, hosts or addresses.
+- **A profile's settings** go in their own marked section of `scripts/settings.env`.
+
+A tool's own environment names are mapped in settings:
+
+- **The environment list stays `stage`, `preprod`, `prod`.** A tool's own names (a command line's `--env staging`, a CI environment called `production`) are mapped one line per environment, for example `TOOL_ENV_PROD=production`. CI environment names are mapped the same way (`CI_ENV_PROD=production`); without a mapping the CI environment must carry the target's name.
+- **Every environment the project uses is mapped.** A missing mapping refuses; a script never falls back to the tool's default, which for some tools is production.
+- **A tool environment with no counterpart here** (a worker's `test`) isn't exposed as an environment. It maps to `stage` only if it touches no production system (database, storage, queues, accounts). Otherwise it stays in the tool's own hands, or it becomes a free `infra` target that asks like `prod`.
+- **`infra` targets other than environments** (`shared`, `backup`, `bootstrap`) are free names listed in settings. They ask like `prod`. `infra` checks each target against its module folders: a target that settings don't list, or that has no module folder, refuses.
 
 ## Everyday recipes
 
@@ -161,6 +178,7 @@ One `deploy` group covers every kind of hosting (servers, containers, serverless
 | `just deploy <env> run "<command>"` | One command on the deployed app (a migration, a one-off task) | On `prod` |
 | `just deploy <env> logs` | Follow the deployed app's logs | Never |
 | `just deploy <env> status` | Read-only health checks | Never |
+| `just deploy <env> diagnose` | Gather evidence after an incident into a git-ignored `reports/` folder; change nothing | Never |
 | `just deploy <env> backup` | Back up the data and settings | On `prod` |
 | `just deploy <env> restore-test` | Restore the latest backup somewhere throwaway, to prove it works | Never |
 | `just deploy build` | Build the deploy package only (no environment) | Never |
@@ -169,6 +187,18 @@ Options: `--force "<reason>"` and `--break-lock "<reason>"` ask on every environ
 
 - **`deploy <env> plan` only shows;** it saves nothing, and there is no `deploy apply`. A project that needs a saved deploy plan keeps it in its own scripts.
 - **A rollback asks on every environment.** Listing releases never asks.
+- **Uncommitted changes:** a deploy from the laptop to `stage` may ship them, with a visible marker in the release name (for example `-dirty`). `prod`, `preprod` and every deploy in CI refuse them.
+- **Through CI:** `just deploy <env>` may start the project's protected CI deploy instead of deploying from the laptop. It shows the commit and the pipeline before the `prod` question, prints the pipeline and job it started, then waits for the result or gives its link. It refuses when the checked-out commit isn't pushed, when the working tree differs from it, or when it isn't the tip of the branch the protected job deploys from.
+- **The CI token is a secret,** from the environment or a credential store. `just doctor` says when it's missing.
+- **Only the steps it has:** a step the project doesn't offer prints `<step> isn't offered by this project: <reason or where to go instead>` and exits 1. It is never silently missing, and never a different action.
+
+`diagnose` gathers evidence after an incident: logs around a time, recent releases, queue and error counts. `status` stays the quick health check, and `servers diagnose` stays for the machines.
+
+- **It writes to a git-ignored `reports/` folder,** changes nothing remote and never asks. It says what it couldn't gather rather than failing. A deploy may run it at the end.
+- **It stores metadata by default:** never a setting's or secret's value.
+- **Reports may hold personal data and aren't scrubbed.** They stay out of git and synced folders, and are deleted when no longer needed.
+- **When a project declares `prod` private** in its settings, `deploy prod diagnose` redacts identities (names, IP addresses, emails, URLs) and says how many it redacted.
+- **A project whose own `diagnose` ran status-style checks** keeps the old name for one release, printing `Use just deploy <env> status.`
 
 ## Infra recipes
 
@@ -324,7 +354,7 @@ A recipe that changes anything outside the laptop names its target, and its scri
 - **People and agents never set CI variables on their machine.**
 - **The CI system guards production with its own settings:** a protected environment or a required approval, and a protected branch. A manual job alone doesn't count. Production credentials are scoped to the protected environment. These settings live in the CI system, so `just deploy <env> status` or `just doctor` says it can't check them from the repository.
 - **What is printed:** the environment, the kind of hosting, a server count or an account alias. Never a secret, host or address.
-- **A production deploy refuses uncommitted changes.**
+- **Deploys to `prod` and `preprod`, and every deploy in CI, refuse uncommitted changes** (see Deploy recipes).
 - **Local-only recipes** (`reset`, `setup`) refuse to run against anything but the local environment.
 
 ## Profiles
@@ -333,7 +363,7 @@ A profile fills in the scripts for one local stack, so projects on that stack do
 
 - **Scripts only.** A profile never adds, renames or redefines a shared recipe: the names, meanings and refusals in this spec hold unchanged.
 - **`PROFILE.md`** states the spec version the profile follows, what the machine needs, what each recipe runs, and any extra rules.
-- **Settings and hooks.** A profile reads what differs between projects from one settings file in `scripts/`. It runs a project's own `scripts/<recipe>.before` first, `scripts/<recipe>.local` last when the recipe passed, and `scripts/<recipe>.always` when the recipe ends, passed or failed, for every recipe it fills in that ends on its own (not the watchers, logs or interactive sessions). A project adds its own steps and checks this way instead of editing the profile's scripts, so a newer profile version copies over its scripts cleanly.
+- **Settings and hooks.** A profile reads what differs between projects from its own marked section of `scripts/settings.env`. It runs a project's own `scripts/<recipe>.before` first, `scripts/<recipe>.local` last when the recipe passed, and `scripts/<recipe>.always` when the recipe ends, passed or failed, for every recipe it fills in that ends on its own (not the watchers, logs or interactive sessions). A project adds its own steps and checks this way instead of editing the profile's scripts, so a newer profile version copies over its scripts cleanly.
 - **Extra rules may only narrow the spec,** for example "run every tool inside the local environment, never on the host".
 - **Local recipes only.** Remote groups (`deploy`, `infra`, `edge`, `servers`, `publish`, `upload`) and data from an environment stay the project's own scripts.
 - **Framework sections.** A profile may cover several frameworks on one stack. It picks the section from the project's own settings, and stops with a clear message for a framework it doesn't cover.

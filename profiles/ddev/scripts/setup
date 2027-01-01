@@ -31,7 +31,7 @@ if has_front; then run_front install; fi
 
 case "$(project_type)" in
     laravel)
-        [ -f .env ] || { echo "No $ENV_TEMPLATE to copy to .env: add it (a setup.before hook can fetch it), or set ENV_TEMPLATE in scripts/profile.env." >&2; exit 1; }
+        [ -f .env ] || { echo "No $ENV_TEMPLATE to copy to .env: add it (a setup.before hook can fetch it), or set ENV_TEMPLATE in scripts/settings.env." >&2; exit 1; }
         grep -q '^APP_KEY=.' .env || ddev artisan key:generate
         # Seed only on the first run: when the migrations table doesn't exist. A database that
         # can't be reached stops setup, so an outage is never taken for a first run.
@@ -43,7 +43,7 @@ case "$(project_type)" in
         publish_package_assets
         ;;
     craftcms)
-        [ -f .env ] || { echo "No settings template to copy to .env (.env.example.dev): add it, or set ENV_TEMPLATE in scripts/profile.env." >&2; exit 1; }
+        [ -f .env ] || { echo "No settings template to copy to .env (.env.example.dev): add it, or set ENV_TEMPLATE in scripts/settings.env." >&2; exit 1; }
         # The key is never printed: only where it went.
         if ! grep -q '^CRAFT_SECURITY_KEY=.' .env; then
             ddev craft setup/keys --interactive=0 >/dev/null </dev/null
@@ -55,7 +55,7 @@ case "$(project_type)" in
             ddev craft up --interactive=0
         else
             craft_install
-            echo "Admin sign-in: CRAFT_ADMIN_USER and CRAFT_ADMIN_PASSWORD in scripts/profile.env."
+            echo "Admin sign-in: CRAFT_ADMIN_USER and CRAFT_ADMIN_PASSWORD in scripts/settings.env."
             if [ -n "$seed" ] && [ -n "$SEED_COMMAND" ]; then seed_database; fi
         fi
         ;;
@@ -67,7 +67,7 @@ case "$(project_type)" in
         first=""
         ddev wp core is-installed 2>/dev/null </dev/null || {
             wp_install
-            echo "Admin sign-in: WP_ADMIN_USER and WP_ADMIN_PASSWORD in scripts/profile.env."
+            echo "Admin sign-in: WP_ADMIN_USER and WP_ADMIN_PASSWORD in scripts/settings.env."
             first=1
         }
         wp_activate_plugins

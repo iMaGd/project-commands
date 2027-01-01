@@ -16,6 +16,17 @@ command -v just >/dev/null && ok "just $(just --version | cut -d" " -f2)" || fai
 if command -v ddev >/dev/null; then ok "$(ddev --version)"; else fail "ddev is missing: see ddev.readthedocs.io"; fi
 docker info >/dev/null 2>&1 && ok "container runtime is running" || fail "container runtime isn't running: start it"
 
+# ---- Settings (never their values)
+[ -f "$SCRIPTS_DIR/profile.env" ] && fail "scripts/profile.env was renamed to scripts/settings.env in 0.10.0: move its settings there"
+for key in $(settings_host_values); do
+    fail "setting $key looks like an IP address or host name: name an SSH alias instead, mapped in ~/.ssh/config"
+done
+if [ -f "$SCRIPTS_DIR/settings.local.env.example" ]; then
+    for key in $(grep -E '^[A-Z0-9_]+=' "$SCRIPTS_DIR/settings.local.env.example" | cut -d= -f1); do
+        grep -qE "^$key=." "$SCRIPTS_DIR/settings.local.env" 2>/dev/null || fail "scripts/settings.local.env doesn't set $key (listed in settings.local.env.example)"
+    done
+fi
+
 if [ ! -f .ddev/config.yaml ]; then
     fail "no .ddev/config.yaml: run ddev config"
     echo "$problems to fix."; exit 1
@@ -110,7 +121,7 @@ if [ "$(project_type)" = "laravel" ]; then
     elif [ -f "$ENV_TEMPLATE" ]; then
         fail "no .env: run just setup (it copies $ENV_TEMPLATE)"
     else
-        fail "no .env and no $ENV_TEMPLATE to copy: add it, or set ENV_TEMPLATE in scripts/profile.env"
+        fail "no .env and no $ENV_TEMPLATE to copy: add it, or set ENV_TEMPLATE in scripts/settings.env"
     fi
 
     if [ -n "$running" ]; then
@@ -144,7 +155,7 @@ if [ "$(project_type)" = "craftcms" ]; then
     elif [ -n "$(craft_env_template)" ]; then
         fail "no .env: run just setup (it copies $(craft_env_template))"
     else
-        fail "no .env and no template to copy (.env.example.dev): add it, or set ENV_TEMPLATE in scripts/profile.env"
+        fail "no .env and no template to copy (.env.example.dev): add it, or set ENV_TEMPLATE in scripts/settings.env"
     fi
     if [ -n "$running" ]; then
         ddev exec test -w storage 2>/dev/null && ok "storage is writable" || fail "storage isn't writable inside the web container"

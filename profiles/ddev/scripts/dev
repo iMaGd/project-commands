@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # just dev [part…], DDEV profile: run the watchers side by side, each line marked with its name.
 # Ctrl-C stops them all; if one stops with an error, the rest stop too.
-# Parts: front, queue, schedule, store, logs. Settings come from scripts/profile.env.
+# Parts: front, queue, schedule, store, logs. Settings come from scripts/settings.env.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
@@ -83,7 +83,7 @@ add_part() {
             fi
             watch schedule "ddev artisan schedule:work" ;;
         store)
-            [ -n "$STORE_DEV" ] || { echo "Part \"store\" needs STORE_DEV in scripts/profile.env." >&2; return 1; }
+            [ -n "$STORE_DEV" ] || { echo "Part \"store\" needs STORE_DEV in scripts/settings.env." >&2; return 1; }
             watch store "$STORE_DEV" ;;
         logs)
             watch logs "$(app_log_command)"

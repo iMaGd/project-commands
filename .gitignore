@@ -7,6 +7,7 @@
 # Output the templates and examples can produce when tried out here
 releases/
 dumps/
+reports/
 *.tfplan
 *.tfplan.*
 

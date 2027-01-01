@@ -1,0 +1,11 @@
+# Merge these into the project's own .gitignore.
+
+# Per-machine settings (scripts/settings.local.env.example is committed)
+scripts/settings.local.env
+
+# Output of the recipes: release packages, database copies, incident reports, saved plans
+releases/
+dumps/
+reports/
+*.tfplan
+*.tfplan.*

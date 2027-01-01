@@ -17,7 +17,7 @@ case "${1:-}" in
     seed)
         case "$(project_type)" in
             laravel) ddev artisan db:seed --no-interaction ;;
-            craftcms) [ -n "$SEED_COMMAND" ] || { echo "Set SEED_COMMAND in scripts/profile.env: Craft has no seeding of its own." >&2; exit 1; }
+            craftcms) [ -n "$SEED_COMMAND" ] || { echo "Set SEED_COMMAND in scripts/settings.env: Craft has no seeding of its own." >&2; exit 1; }
                       seed_database ;;
             *) not_covered db ;;
         esac ;;
