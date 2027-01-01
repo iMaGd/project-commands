@@ -1,18 +1,27 @@
 #!/usr/bin/env bash
-# just reset, DDEV profile: rebuild the local database and demo data. Takes a DDEV snapshot
-# first, so ddev snapshot restore can undo it.
+# just reset, DDEV profile: rebuild the local database and demo data. Takes a DDEV snapshot first,
+# so ddev snapshot restore brings the database back (the snapshot covers the database only).
+# Ends with scripts/reset.local when the project has one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
+
 source scripts/lib/confirm.sh
 
 case "$(project_type)" in
     laravel)
         require_local_app
-        confirm_target reset "the local database: it is rebuilt from scratch"
+        redis=""
+        has_service redis && redis=1
+        confirm_target reset "the local database${redis:+ and Redis}: rebuilt from scratch"
         ddev snapshot --name "before-reset-$(date +%Y%m%d-%H%M%S)"
         ddev artisan migrate:fresh --seed --no-interaction
+        if [ -n "$redis" ]; then flush_redis; fi
+        ddev artisan optimize:clear
+        link_storage
         ;;
     *) not_covered reset ;;
 esac
+
+run_hook reset

@@ -38,7 +38,7 @@ report() {
 
 deps() {
     if [ -f composer.json ]; then ddev composer audit || failing=$((failing + 1)); fi
-    if has_front; then ddev npm audit || failing=$((failing + 1)); fi
+    if has_front; then run_front audit || failing=$((failing + 1)); fi
 }
 
 code_laravel() {

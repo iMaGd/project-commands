@@ -1,23 +1,76 @@
 #!/usr/bin/env bash
 # just doctor, DDEV profile: check this machine and change nothing.
+# "fix" lines fail the run; "note" lines are worth knowing but don't.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 
 problems=0
 ok()   { echo "ok    $1"; }
+note() { echo "note  $1"; }
 fail() { echo "fix   $1"; problems=$((problems + 1)); }
 
+# ---- Machine
 command -v just >/dev/null && ok "just $(just --version | cut -d" " -f2)" || fail "just is missing: see the project-commands README"
 if command -v ddev >/dev/null; then ok "$(ddev --version)"; else fail "ddev is missing: see ddev.readthedocs.io"; fi
 docker info >/dev/null 2>&1 && ok "container runtime is running" || fail "container runtime isn't running: start it"
-[ -f .ddev/config.yaml ] && ok "DDEV project type: $(project_type)" || fail "no .ddev/config.yaml: run ddev config"
 
-if [ -f .ddev/config.yaml ] && [ "$(project_type)" = "laravel" ]; then
-    [ -f .env ] && ok ".env present" || fail "no .env: run just setup"
-    grep -q '^APP_KEY=.' .env 2>/dev/null && ok "APP_KEY is set" || fail "APP_KEY is empty: run just setup"
+if [ ! -f .ddev/config.yaml ]; then
+    fail "no .ddev/config.yaml: run ddev config"
+    echo "$problems to fix."; exit 1
+fi
+ok "DDEV project type: $(project_type)"
 
-    if is_running; then
+# ---- Services
+running=""
+if is_running; then
+    running=1
+    stopped=$(services_not_running | tr '\n' ' ')
+    [ -z "$stopped" ] && ok "every DDEV service is running" || fail "DDEV services not running: $stopped(see ddev describe)"
+else
+    fail "the project isn't running, so the service and app checks were skipped: run just start"
+fi
+
+# ---- Dependencies
+if needs_ssh; then
+    if [ -n "$running" ]; then
+        ddev exec ssh-add -l >/dev/null 2>&1 && ok "SSH keys loaded for Composer's private packages" \
+            || fail "Composer needs SSH keys and none is loaded: run ddev auth ssh"
+    fi
+fi
+if [ -f composer.local.json ]; then
+    paths=$(grep -oE '"url"[[:space:]]*:[[:space:]]*"[^"]*"' composer.local.json | sed 's/.*"\([^"]*\)"$/\1/' | tr '\n' ' ')
+    note "composer.local.json adds repositories, so local clones may replace packages: ${paths:-none listed}"
+fi
+if [ -f package.json ]; then
+    if has_front; then ok "front end uses $(front_manager)"; else fail "package.json has no lock file: install once to create it"; fi
+    [ "$(lock_count)" -gt 1 ] && note "several lock files (package-lock.json, pnpm-lock.yaml, yarn.lock): the scripts use $(front_manager); remove the others or set packageManager in package.json"
+    if grep -q '"dev"[[:space:]]*:' package.json && ! grep -hsqE '^[[:space:]]*web_extra_exposed_ports:' .ddev/config*.yaml; then
+        note "no web_extra_exposed_ports in .ddev/: the browser can't reach the front-end dev server"
+    fi
+fi
+
+# ---- Store part (runs on the host)
+if [ -n "$STORE_DEV" ]; then
+    tool="${STORE_DEV%% *}"
+    command -v "$tool" >/dev/null && ok "store part: $tool is installed on the host" || fail "store part: $tool isn't installed on the host"
+    if [ -n "$STORE_CHECK" ]; then
+        bash -c "$STORE_CHECK" >/dev/null 2>&1 && ok "store part: $STORE_CHECK passes" || fail "store part: $STORE_CHECK fails: sign in to the platform's command line"
+    fi
+fi
+
+# ---- Laravel
+if [ "$(project_type)" = "laravel" ]; then
+    if [ -f .env ]; then
+        ok ".env present"
+        grep -q '^APP_KEY=.' .env && ok "APP_KEY is set" || fail "APP_KEY is empty: run just setup"
+    elif [ -f "$ENV_TEMPLATE" ]; then
+        fail "no .env: run just setup (it copies $ENV_TEMPLATE)"
+    else
+        fail "no .env and no $ENV_TEMPLATE to copy: add it, or set ENV_TEMPLATE in scripts/profile.env"
+    fi
+
+    if [ -n "$running" ]; then
         ddev exec test -w storage -a -w bootstrap/cache 2>/dev/null \
             && ok "storage and bootstrap/cache are writable" \
             || fail "storage or bootstrap/cache isn't writable inside the web container"
@@ -25,8 +78,9 @@ if [ -f .ddev/config.yaml ] && [ "$(project_type)" = "laravel" ]; then
             && ok "PHP and its extensions match composer.json" \
             || fail "PHP or an extension doesn't match composer.json: see ddev composer check-platform-reqs"
         ddev artisan db:show >/dev/null 2>&1 && ok "the database answers" || fail "the database doesn't answer: see ddev artisan db:show"
-    else
-        fail "the project isn't running, so the app checks were skipped: run just start"
+        if [ -d vendor/laravel/horizon ]; then
+            ddev artisan horizon:status >/dev/null 2>&1 && ok "Horizon is running" || fail "Horizon isn't running: see ddev artisan horizon:status"
+        fi
     fi
 fi
 

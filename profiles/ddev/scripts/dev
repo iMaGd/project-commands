@@ -1,45 +1,104 @@
 #!/usr/bin/env bash
-# just dev [part…], DDEV profile: run the watchers side by side, each line marked with its part.
+# just dev [part…], DDEV profile: run the watchers side by side, each line marked with its name.
 # Ctrl-C stops them all; if one stops with an error, the rest stop too.
-# Parts: front, queue, schedule, logs. DEV_PARTS in the environment sets the default list.
+# Parts: front, queue, schedule, store, logs. Settings come from scripts/profile.env.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
 
-command_for() {
+laravel() {
+    [ "$(project_type)" = "laravel" ] && return 0
+    echo "Part \"$1\" needs a Laravel project." >&2
+    return 1
+}
+
+# Every part that applies to this project, when neither the command nor DEV_PARTS names any.
+default_parts() {
+    local parts=()
+    has_front && parts+=(front)
+    [ "$(project_type)" = "laravel" ] && ! has_queue_daemon && parts+=(queue)
+    [ -n "$STORE_DEV" ] && parts+=(store)
+    parts+=(logs)
+    echo "${parts[*]}"
+}
+
+labels=()
+commands=()
+run_dir="/tmp/just-dev/$$"
+
+# watch <label> <command>. A command that runs in the container (ddev exec, ddev artisan) starts
+# in its own process group there, and saves the group's id under $run_dir, so stop_all can end
+# it: stopping ddev exec on the host leaves the container's process running.
+watch() {
+    local label="$1" cmd="$2" inner=""
+    case "$cmd" in
+        "ddev exec "*)    inner="${cmd#ddev exec }" ;;
+        "ddev artisan "*) inner="php artisan ${cmd#ddev artisan }" ;;
+    esac
+    if [ -n "$inner" ]; then
+        cmd="ddev exec \"mkdir -p $run_dir && setsid -w bash -c 'echo \\\$\\\$ > $run_dir/$label; exec $inner'\""
+    fi
+    labels+=("$label")
+    commands+=("$cmd")
+}
+
+# Turn one part into its watchers. Returns non-zero, with a message, when the part can't run.
+add_part() {
+    local script scripts
     case "$1" in
-        front)    has_front || return 1; echo "ddev npm run dev" ;;
-        queue)    [ "$(project_type)" = "laravel" ] || return 1; echo "ddev artisan queue:listen --tries=1" ;;
-        schedule) [ "$(project_type)" = "laravel" ] || return 1; echo "ddev artisan schedule:work" ;;
-        logs)     app_log_command ;;
-        *)        return 2 ;;
+        front)
+            has_front || { echo "Part \"front\" needs a package.json with a lock file." >&2; return 1; }
+            read -r -a scripts <<< "$FRONT_SCRIPTS"
+            for script in "${scripts[@]}"; do
+                if [ "${#scripts[@]}" -eq 1 ]; then watch front "$(front_cmd run "$script")"
+                else watch "front:$script" "$(front_cmd run "$script")"
+                fi
+            done ;;
+        queue)
+            laravel queue || return 1
+            if has_queue_daemon; then
+                echo "A queue worker already runs as a DDEV daemon (web_extra_daemons in .ddev/): just dev logs shows its output." >&2
+                return 1
+            fi
+            watch queue "ddev artisan queue:listen --queue=${DEV_QUEUES// /,} --tries=1" ;;
+        schedule)
+            laravel schedule || return 1
+            watch schedule "ddev artisan schedule:work" ;;
+        store)
+            [ -n "$STORE_DEV" ] || { echo "Part \"store\" needs STORE_DEV in scripts/profile.env." >&2; return 1; }
+            watch store "$STORE_DEV" ;;
+        logs)
+            watch logs "$(app_log_command)"
+            # The web container's log also carries the DDEV daemons, a queue worker among them.
+            [ "$(project_type)" = "laravel" ] && watch logs:web "ddev logs --follow --tail 20"
+            return 0 ;;
+        *)
+            echo "Unknown part \"$1\": use front, queue, schedule, store or logs." >&2
+            return 1 ;;
     esac
 }
 
-if [ "$#" -gt 0 ]; then parts=("$@"); else read -r -a parts <<< "${DEV_PARTS:-front queue logs}"; fi
+if [ "$#" -gt 0 ]; then parts=("$@")
+else read -r -a parts <<< "${DEV_PARTS:-$(default_parts)}"
+fi
 
 # Check every part before starting any.
-for part in "${parts[@]}"; do
-    status=0; command_for "$part" >/dev/null || status=$?
-    [ "$status" -eq 2 ] && { echo "Unknown part \"$part\": use front, queue, schedule or logs." >&2; exit 1; }
-    [ "$status" -eq 1 ] && { echo "Part \"$part\" doesn't apply to this project." >&2; exit 1; }
-done
+for part in "${parts[@]}"; do add_part "$part" || exit 1; done
 
 ensure_started
 
 # Each watcher runs in its own process group, so stopping it stops everything it started.
+# Watchers read no input: a background process reading the terminal would stop silently.
 set -m
 pids=()
-names=()
-for part in "${parts[@]}"; do
-    cmd=$(command_for "$part")
-    ( $cmd 2>&1 | awk -v p="[$part] " '{ print p $0; fflush() }' ) &
+for i in "${!commands[@]}"; do
+    ( bash -c "${commands[$i]}" < /dev/null 2>&1 | awk -v p="[${labels[$i]}] " '{ print p $0; fflush() }' ) &
     pids+=("$!")
-    names+=("$part")
 done
 
 stop_all() {
+    ddev exec "for f in $run_dir/*; do [ -f \"\$f\" ] && kill -TERM -- -\"\$(cat \"\$f\")\" 2>/dev/null || true; done; rm -rf $run_dir; true" >/dev/null 2>&1 || true
     for pid in "${pids[@]}"; do kill -- "-$pid" 2>/dev/null || true; done
     wait 2>/dev/null || true
 }
@@ -49,7 +108,7 @@ while :; do
     for i in "${!pids[@]}"; do
         if ! kill -0 "${pids[$i]}" 2>/dev/null; then
             status=0; wait "${pids[$i]}" || status=$?
-            echo "The ${names[$i]} watcher stopped (exit $status). Stopping the rest." >&2
+            echo "The ${labels[$i]} watcher stopped (exit $status). Stopping the rest." >&2
             stop_all
             exit 1
         fi

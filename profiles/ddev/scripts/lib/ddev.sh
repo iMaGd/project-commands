@@ -1,6 +1,31 @@
 #!/usr/bin/env bash
 # Helpers for the DDEV profile. Source it from a script that has changed into the project root.
 
+# ---- Settings ----------------------------------------------------------------------------------
+
+# Read scripts/profile.env (KEY=value lines). A variable already set in the environment wins.
+load_settings() {
+    [ -f scripts/profile.env ] || return 0
+    local line key value
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in ''|'#'*) continue ;; esac
+        key="${line%%=*}"
+        value="${line#*=}"
+        # Quotes that wrap the whole value are dropped; quotes inside it are kept.
+        case "$value" in \"*\") value="${value#\"}"; value="${value%\"}" ;; esac
+        case "$key" in *[!A-Z0-9_]*|'') echo "scripts/profile.env: can't read \"$line\"." >&2; exit 1 ;; esac
+        [ -n "${!key+x}" ] || export "$key=$value"
+    done < scripts/profile.env
+}
+load_settings
+: "${ENV_TEMPLATE:=.env.example}"
+: "${FRONT_SCRIPTS:=dev}"
+: "${DEV_QUEUES:=default}"
+: "${STORE_DEV:=}"
+: "${STORE_CHECK:=}"
+
+# ---- Project -----------------------------------------------------------------------------------
+
 # Stop unless this is a DDEV project.
 require_project() {
     [ -f .ddev/config.yaml ] || { echo "No .ddev/config.yaml here: run ddev config first." >&2; exit 1; }
@@ -11,20 +36,17 @@ project_type() {
     sed -n "s/^type:[[:space:]]*[\"']\{0,1\}\([a-z0-9-]*\).*/\1/p" .ddev/config.yaml | head -n 1
 }
 
+# The DDEV project name: name in .ddev/config.yaml, else the folder name.
+project_name() {
+    local name
+    name=$(sed -n "s/^name:[[:space:]]*[\"']\{0,1\}\([^\"']*\).*/\1/p" .ddev/config.yaml | head -n 1)
+    echo "${name:-$(basename "$PWD")}"
+}
+
 # Stop for a project type the calling script has no section for.
 not_covered() {
     echo "just $1 has no section for DDEV project type \"$(project_type)\": add one to scripts/$1." >&2
     exit 1
-}
-
-# True when the project has a locked front end.
-has_front() {
-    [ -f package-lock.json ]
-}
-
-# Stop unless the Laravel app is set to local.
-require_local_app() {
-    grep -q '^APP_ENV=local' .env 2>/dev/null || { echo "APP_ENV in .env isn't local. Nothing changed." >&2; exit 1; }
 }
 
 # True when the project's containers are running.
@@ -35,6 +57,116 @@ is_running() {
 # Start the project only when it isn't running: ddev start rebuilds the containers every time.
 ensure_started() {
     is_running || ddev start
+}
+
+# The project's services that exist but aren't running, one per line.
+services_not_running() {
+    docker ps -a --filter "label=com.docker.compose.project=ddev-$(project_name)" \
+        --format '{{.Label "com.docker.compose.service"}} {{.State}}' 2>/dev/null | awk '$2 != "running" { print $1 }'
+}
+
+# True when the project has a service with this name (redis, for example).
+has_service() {
+    docker ps -a --filter "label=com.docker.compose.project=ddev-$(project_name)" \
+        --filter "label=com.docker.compose.service=$1" --format x 2>/dev/null | grep -q x
+}
+
+# Run scripts/<recipe>.local when the project has one.
+run_hook() {
+    local hook="scripts/$1.local"
+    [ -e "$hook" ] || return 0
+    [ -x "$hook" ] || { echo "$hook isn't executable: run chmod +x $hook." >&2; exit 1; }
+    echo "Running $hook"
+    "$hook"
+}
+
+# ---- Dependencies ------------------------------------------------------------------------------
+
+# True when Composer pulls a package over SSH, so the container needs the host's keys.
+needs_ssh() {
+    grep -qsE '"url"[[:space:]]*:[[:space:]]*"(git@|ssh://)' composer.json composer.local.json
+}
+
+# Load the host's SSH keys into DDEV when Composer needs them and none is loaded.
+ensure_ssh() {
+    needs_ssh || return 0
+    ddev exec ssh-add -l >/dev/null 2>&1 || ddev auth ssh
+}
+
+# The front end's package manager: packageManager in package.json, else the lock file.
+front_manager() {
+    [ -f package.json ] || return 1
+    local pm
+    pm=$(sed -n 's/.*"packageManager"[[:space:]]*:[[:space:]]*"\([a-z]*\)@.*/\1/p' package.json | head -n 1)
+    if [ -z "$pm" ]; then
+        if [ -f package-lock.json ]; then pm=npm
+        elif [ -f pnpm-lock.yaml ]; then pm=pnpm
+        elif [ -f yarn.lock ]; then pm=yarn
+        else return 1
+        fi
+    fi
+    echo "$pm"
+}
+
+# True when the project has a locked front end.
+has_front() {
+    front_manager >/dev/null
+}
+
+# How many front-end lock files the project has.
+lock_count() {
+    local n=0 f
+    for f in package-lock.json pnpm-lock.yaml yarn.lock; do [ -f "$f" ] && n=$((n + 1)); done
+    echo "$n"
+}
+
+# front_cmd install|outdated|upgrade|audit|run <script>: the command, for the project's manager.
+front_cmd() {
+    local pm berry=""
+    pm=$(front_manager)
+    [ "$pm" = yarn ] && [ -f .yarnrc.yml ] && berry=1
+    case "$pm:$1" in
+        npm:install)   echo "ddev exec npm ci" ;;
+        pnpm:install)  echo "ddev exec pnpm install --frozen-lockfile" ;;
+        yarn:install)  if [ -n "$berry" ]; then echo "ddev exec yarn install --immutable"; else echo "ddev exec yarn install --frozen-lockfile"; fi ;;
+        *:outdated)    echo "ddev exec $pm outdated" ;;
+        npm:upgrade|pnpm:upgrade) echo "ddev exec $pm update" ;;
+        yarn:upgrade)  if [ -n "$berry" ]; then echo "Yarn 2 and later upgrade by name: run ddev exec yarn up <package>." >&2; return 1; fi
+                       echo "ddev exec yarn upgrade" ;;
+        yarn:audit)    if [ -n "$berry" ]; then echo "ddev exec yarn npm audit"; else echo "ddev exec yarn audit"; fi ;;
+        *:audit)       echo "ddev exec $pm audit" ;;
+        *:run)         echo "ddev exec $pm run $2" ;;
+        *) echo "front_cmd: unknown action \"$1\" for $pm." >&2; return 1 ;;
+    esac
+}
+
+# Run a front_cmd command.
+run_front() {
+    local cmd
+    cmd=$(front_cmd "$@")
+    $cmd
+}
+
+# ---- Laravel -----------------------------------------------------------------------------------
+
+# Stop unless the Laravel app is set to local.
+require_local_app() {
+    grep -q '^APP_ENV=local' .env 2>/dev/null || { echo "APP_ENV in .env isn't local. Nothing changed." >&2; exit 1; }
+}
+
+# True when a queue worker already runs as a DDEV daemon (web_extra_daemons).
+has_queue_daemon() {
+    grep -hsE '(artisan[[:space:]]+(horizon|queue:(work|listen))|name:[[:space:]]*["'"'"']?(horizon|queue))' .ddev/config*.yaml |
+        grep -qvE '^[[:space:]]*#'
+}
+
+# Empty Redis: through the add-on's command when it is installed.
+flush_redis() {
+    if [ -f .ddev/commands/redis/redis-cli ]; then
+        ddev redis-cli FLUSHALL
+    else
+        ddev exec -s redis redis-cli FLUSHALL
+    fi
 }
 
 # The command that follows the app's own log. Laravel: Pail when installed, else the log file.
@@ -48,5 +180,14 @@ app_log_command() {
         fi
     else
         echo "ddev logs --follow --tail 20"
+    fi
+}
+
+# Link public/storage, replacing a stale link. Relative when symfony/filesystem is installed.
+link_storage() {
+    if [ -d vendor/symfony/filesystem ]; then
+        ddev artisan storage:link --relative --force
+    else
+        ddev artisan storage:link --force
     fi
 }

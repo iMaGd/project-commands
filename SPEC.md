@@ -1,6 +1,6 @@
 # Project commands
 
-Version 0.4.0 (draft)
+Version 0.5.0 (draft)
 
 Every project names its [`just`](https://just.systems) recipes the same way, whatever runs underneath, so anyone moving between projects types the same words.
 
@@ -297,6 +297,7 @@ A profile fills in the scripts for one local stack, so projects on that stack do
 
 - **Scripts only.** A profile never adds, renames or redefines a shared recipe: the names, meanings and refusals in this spec hold unchanged.
 - **`PROFILE.md`** states the spec version the profile follows, what the machine needs, what each recipe runs, and any extra rules.
+- **Settings and hooks.** A profile reads what differs between projects from one settings file in `scripts/`, and runs a project's own `scripts/<recipe>.local` as the last step of a recipe when the project has one. A project then adds steps without changing the profile's scripts.
 - **Extra rules may only narrow the spec,** for example "run every tool inside the local environment, never on the host".
 - **Local recipes only.** Remote groups (`deploy`, `infra`, `edge`, `servers`, `publish`, `upload`) and data from an environment stay the project's own scripts.
 - **Framework sections.** A profile may cover several frameworks on one stack. It picks the section from the project's own settings, and stops with a clear message for a framework it doesn't cover.

@@ -6,7 +6,7 @@ source scripts/lib/ddev.sh
 require_project
 
 case "${1:-}" in
-    ""|front) has_front || { echo "No package-lock.json: nothing to build." >&2; exit 1; }
-              ddev npm run build ;;
+    ""|front) has_front || { echo "No package.json with a lock file: nothing to build." >&2; exit 1; }
+              run_front run build ;;
     *) echo "Unknown part \"$1\": use just build or just build front." >&2; exit 1 ;;
 esac

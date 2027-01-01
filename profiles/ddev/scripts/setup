@@ -1,26 +1,31 @@
 #!/usr/bin/env bash
 # just setup, DDEV profile. Safe to run again: it never overwrites settings, keys or data.
+# Ends with scripts/setup.local when the project has one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
 
 ensure_started
+ensure_ssh
 if [ -f composer.json ]; then ddev composer install --no-interaction; fi
-if has_front; then ddev npm ci; fi
+if has_front; then run_front install; fi
 
 case "$(project_type)" in
     laravel)
         if [ ! -f .env ]; then
-            cp .env.example .env
-            ddev artisan key:generate
+            [ -f "$ENV_TEMPLATE" ] || { echo "No $ENV_TEMPLATE to copy to .env: add it, or set ENV_TEMPLATE in scripts/profile.env." >&2; exit 1; }
+            cp "$ENV_TEMPLATE" .env
         fi
+        grep -q '^APP_KEY=.' .env || ddev artisan key:generate
         # Seed only on the first run, when the database has no migrations yet.
         if ddev artisan migrate:status >/dev/null 2>&1; then
             ddev artisan migrate --no-interaction
         else
             ddev artisan migrate --seed --no-interaction
         fi
-        [ -e public/storage ] || [ -L public/storage ] || ddev artisan storage:link
+        link_storage
         ;;
 esac
+
+run_hook setup

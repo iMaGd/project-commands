@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
 # just update, DDEV profile: locked dependencies and pending database changes. Never runs git.
+# Ends with scripts/update.local when the project has one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
 
 ensure_started
+ensure_ssh
 if [ -f composer.json ]; then ddev composer install --no-interaction; fi
-if has_front; then ddev npm ci; fi
+if has_front; then run_front install; fi
 
 case "$(project_type)" in
-    laravel) ddev artisan migrate --no-interaction ;;
+    laravel)
+        ddev artisan migrate --no-interaction
+        ddev artisan optimize:clear
+        ;;
 esac
+
+run_hook update

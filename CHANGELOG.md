@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.0 (draft)
+
+- Profiles may read a settings file and run a project's `scripts/<recipe>.local` hooks.
+- DDEV profile: `scripts/profile.env` with `ENV_TEMPLATE`, `DEV_PARTS`, `FRONT_SCRIPTS`, `DEV_QUEUES`, `STORE_DEV` and `STORE_CHECK`.
+- DDEV profile: `setup`, `update` and `reset` run `scripts/<recipe>.local` as their last step.
+- DDEV profile: a `store` part for an app-store platform's dev session, run on the host; several front-end scripts side by side; `dev queue` refused when a queue daemon already runs; `dev logs` adds the web container's log.
+- DDEV profile: the front end's package manager comes from `packageManager` or the lock file (npm, pnpm, Yarn).
+- DDEV profile: `ddev auth ssh` before Composer when it needs SSH keys; `update` and `reset` clear Laravel's caches; `reset` empties Redis; the storage link is replaced when stale.
+- DDEV profile: `doctor` reports stopped services, missing SSH keys, several lock files, the settings template, Horizon, `composer.local.json` repositories and an unexposed dev-server port.
+- Fixed: `just dev` left its watchers running inside the container after stopping.
+- Fixed: `doctor` didn't check the dev-server port, which `PROFILE.md` promised.
+
 ## 0.4.0 (draft)
 
 - DDEV profile, Laravel: `just doctor` checks the app key, writable folders, PHP against `composer.json` and the database.
