@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 (draft)
+
+- DDEV profile, Laravel: `just doctor` checks the app key, writable folders, PHP against `composer.json` and the database.
+- DDEV profile, Laravel: `just logs` and `just dev logs` follow the app's log.
+- DDEV profile, Laravel: `just security code` and `just security config`. High and medium findings fail the run; `security-ok:` marks a line accepted on purpose.
+- DDEV profile: how to add a framework section.
+
 ## 0.3.0 (draft)
 
 - New: profiles, which fill in the scripts for one local stack without changing any name.

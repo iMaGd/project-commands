@@ -12,7 +12,7 @@ command_for() {
         front)    has_front || return 1; echo "ddev npm run dev" ;;
         queue)    [ "$(project_type)" = "laravel" ] || return 1; echo "ddev artisan queue:listen --tries=1" ;;
         schedule) [ "$(project_type)" = "laravel" ] || return 1; echo "ddev artisan schedule:work" ;;
-        logs)     echo "ddev logs --follow --tail 20" ;;
+        logs)     app_log_command ;;
         *)        return 2 ;;
     esac
 }

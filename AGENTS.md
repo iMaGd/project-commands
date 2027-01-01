@@ -26,7 +26,7 @@ These came from the owner's review, one by one:
 - **`servers` group, action first:** `just servers <action> <target>` with `find`, `ping`, `run`, `patch`, `reboot`, `report`, `logs`, `diagnose`. The owner chose action first here because host names are open-ended; every other group stays target first. The owner picked the name `servers` over `hosts`, `fleet` and `nodes`.
 - **Provider-specific actions are flags:** `just servers reboot web-3 --ec2` (the owner's choice over `--hard` and `ec2-reboot`). Provider names never go in a command name.
 - **`diagnose`, not `diag`;** `status` is the quick health check, `diagnose` gathers evidence after an incident.
-- **Profiles live on `main` under `profiles/<name>/`,** not on branches that follow `main`. They fill in scripts for one local stack and never change a name. `profiles/ddev/` is a generic DDEV base with a Laravel section, picked from the project type in `.ddev/config.yaml`. Profiles share the repository's version.
+- **Profiles live on `main` under `profiles/<name>/`,** not on branches that follow `main`. They fill in scripts for one local stack and never change a name. `profiles/ddev/` is a generic DDEV base with a Laravel section, picked from the project type in `.ddev/config.yaml`. Profiles share the repository's version. WordPress and Craft CMS sections are planned next, in the same profile; a raw artisan passthrough (`just artisan …`) stays out because it puts a tool in a recipe name.
 - **Minimum just version: 1.60.0.**
 
 ## Safety rules the spec carries

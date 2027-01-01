@@ -1,6 +1,6 @@
 # DDEV profile
 
-Follows project-commands v0.3.0.
+Follows project-commands v0.4.0.
 
 Scripts for projects that run locally in [DDEV](https://ddev.readthedocs.io). The recipe names and their meanings are the ones in [SPEC.md](../../SPEC.md); only what runs underneath is filled in.
 
@@ -36,7 +36,7 @@ The scripts read the project type from `type:` in `.ddev/config.yaml`. A recipe 
 | --- | --- |
 | `just start` / `stop` / `restart` | `ddev start`, `ddev stop` |
 | `just shell` | `ddev ssh` |
-| `just logs` | `ddev logs --follow --tail 20` |
+| `just logs` | The web container's log: `ddev logs --follow --tail 20` |
 | `just setup` / `update` | `ddev start`, then `composer install` and `npm ci` when their lock files exist |
 | `just build [front]` | `npm run build` |
 | `just db import <file>` | A snapshot, then `ddev import-db` |
@@ -44,12 +44,13 @@ The scripts read the project type from `type:` in `.ddev/config.yaml`. A recipe 
 | `just security [deps]` | `composer audit` and `npm audit` |
 | `just check` | `lint`, `security`, `test`, then `build` when there is a front end |
 | `just pull` | `git pull --ff-only` |
-| `just dev logs`, `just dev front` | `ddev logs --follow --tail 20`, `npm run dev` |
+| `just dev logs`, `just dev front` | The same log as `just logs`, `npm run dev` |
 
 **Laravel** (`type: laravel`)
 
 | Recipe | Runs |
 | --- | --- |
+| `just doctor` | Also: `APP_KEY` set; and, while the project runs, `storage` and `bootstrap/cache` writable, PHP and its extensions matching `composer.json` (`composer check-platform-reqs`), the database answering (`artisan db:show`) |
 | `just setup` | Also: `.env` from `.env.example` and a key when missing; migrations, with seeding on the first run only; the storage link |
 | `just update` | Also: `artisan migrate` |
 | `just reset` | `artisan migrate:fresh --seed` |
@@ -60,9 +61,23 @@ The scripts read the project type from `type:` in `.ddev/config.yaml`. A recipe 
 | `just clear [part]` | `optimize:clear`, or `cache:clear`, `config:clear`, `route:clear`, `view:clear` |
 | `just optimize` | `artisan optimize` |
 | `just db migrate` / `seed` | `artisan migrate`, `artisan db:seed` |
+| `just logs`, `just dev logs` | The app's log: `artisan pail` when Pail is installed, else `storage/logs/laravel.log` followed |
+| `just security code` | A scan for risky patterns: raw SQL built from a variable, shell commands or `eval` with a variable, `unserialize`, mass assignment from all input, mass-assignment protection turned off, unescaped Blade output, weak hashes |
+| `just security config` | Committed settings files, a key in `.env.example`, debug on by default, session cookies readable by scripts, sent without HTTPS or sent cross-site, nothing forcing HTTPS |
 | `just dev queue`, `just dev schedule` | `artisan queue:listen`, `artisan schedule:work` |
 
 `just dev` with no parts runs `front queue logs`, or the list in `DEV_PARTS`.
+
+## Security findings
+
+- **Each finding is one line:** severity, file and line, what to do.
+- **High and medium findings fail the run,** so `just check` stops on them. Low ones are reported only.
+- **A line accepted on purpose** carries a comment with `security-ok:` and the reason, and is skipped: `md5($id); // security-ok: cache key only`.
+- **The code scan matches patterns.** It finds the common mistakes quickly; it doesn't follow data through the app the way a full analyser does.
+
+## Adding a framework
+
+Each script that depends on the framework has a `case "$(project_type)"` with one section per DDEV project type. To cover another type (for example `wordpress` or `craftcms`), add a section to each of those scripts and a table to this file. Until then, those recipes stop and name the script to add it to.
 
 ## Not covered
 
@@ -70,5 +85,5 @@ These stay the project's own scripts, as the spec says for profiles:
 
 - Remote groups: `deploy`, `infra`, `edge`, `servers`, `publish`, `upload`, and `just clear <env>`.
 - Data from an environment: `just pull <env>`, `just fetch`, `just pull front`.
-- `just security code`, `secrets` and `config`: add the project's scanners to `scripts/security`.
+- `just security secrets`, and `code` and `config` outside Laravel: add the project's scanners to `scripts/security`.
 - `just release`.

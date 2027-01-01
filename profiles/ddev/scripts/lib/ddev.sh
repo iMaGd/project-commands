@@ -27,7 +27,26 @@ require_local_app() {
     grep -q '^APP_ENV=local' .env 2>/dev/null || { echo "APP_ENV in .env isn't local. Nothing changed." >&2; exit 1; }
 }
 
+# True when the project's containers are running.
+is_running() {
+    ddev describe -j 2>/dev/null | grep -q '"status_desc":"running"'
+}
+
 # Start the project only when it isn't running: ddev start rebuilds the containers every time.
 ensure_started() {
-    ddev describe -j 2>/dev/null | grep -q '"status_desc":"running"' || ddev start
+    is_running || ddev start
+}
+
+# The command that follows the app's own log. Laravel: Pail when installed, else the log file.
+# Other types: the web container's log.
+app_log_command() {
+    if [ "$(project_type)" = "laravel" ]; then
+        if [ -d vendor/laravel/pail ]; then
+            echo "ddev artisan pail"
+        else
+            echo "ddev exec tail -n 20 -F storage/logs/laravel.log"
+        fi
+    else
+        echo "ddev logs --follow --tail 20"
+    fi
 }

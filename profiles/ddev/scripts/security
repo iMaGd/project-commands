@@ -1,22 +1,133 @@
 #!/usr/bin/env bash
-# just security [code|secrets|deps|config], DDEV profile. Reports only.
-# The profile covers deps; code, secrets and config need the project's own scanners.
+# just security [code|secrets|deps|config], DDEV profile. Reports only; never changes a file.
+# Covered: deps for any project; code and config for Laravel. secrets needs the project's own scanner.
+# A line accepted on purpose carries a comment with "security-ok:" and the reason; it is skipped.
+# High and medium findings fail the run, so just check stops on them; low ones are reported only.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
 
+failing=0
+
+# finding <severity> <file:line> <what to do>
+finding() {
+    printf '%-7s %s  %s\n' "$1" "$2" "$3"
+    case "$1" in high|medium) failing=$((failing + 1)) ;; esac
+}
+
+# scan <severity> <what to do> <extended regex> <path…>: one finding per matching line.
+scan() {
+    local severity="$1" advice="$2" pattern="$3"
+    shift 3
+    local paths=()
+    for p in "$@"; do [ -e "$p" ] && paths+=("$p"); done
+    [ "${#paths[@]}" -eq 0 ] && return 0
+    grep -rnE --include='*.php' "$pattern" "${paths[@]}" 2>/dev/null | grep -v 'security-ok:' |
+        while IFS=: read -r file line _; do
+            printf '%s\t%s:%s\t%s\n' "$severity" "$file" "$line" "$advice"
+        done
+}
+
+# Print scan results as findings, in this shell so they count.
+report() {
+    while IFS=$'\t' read -r severity where advice; do
+        [ -n "$severity" ] && finding "$severity" "$where" "$advice"
+    done
+}
+
 deps() {
-    if [ -f composer.json ]; then ddev composer audit; fi
-    if has_front; then ddev npm audit; fi
+    if [ -f composer.json ]; then ddev composer audit || failing=$((failing + 1)); fi
+    if has_front; then ddev npm audit || failing=$((failing + 1)); fi
+}
+
+code_laravel() {
+    local src=(app routes config database bootstrap)
+    report < <(
+        scan high "Raw SQL built from a variable: pass values as bindings." \
+            '(Raw|DB::(statement|select|insert|update|delete|unprepared))\(\s*("[^"]*\$|[^,)]*\.\s*\$)' "${src[@]}"
+        scan high "A shell command or eval with a variable: avoid it, or escape every argument." \
+            '(^|[^A-Za-z_>:])(eval|exec|shell_exec|system|passthru|proc_open|popen)\([^)]*\$' "${src[@]}"
+        scan high "unserialize on data that may come from outside: use JSON." \
+            'unserialize\(' "${src[@]}"
+        scan medium "Mass assignment from all input: pass \$request->validated() instead." \
+            '(fill|create|update|forceFill|forceCreate|firstOrCreate|updateOrCreate)\([^)]*(\$request->all\(\)|request\(\)->all\(\))' "${src[@]}"
+        scan medium "Mass-assignment protection turned off: list \$fillable instead." \
+            '(::unguard\(|\$guarded\s*=\s*\[\s*\])' "${src[@]}"
+        scan low "A weak hash: Hash::make for passwords, hash('sha256', …) otherwise." \
+            '(^|[^A-Za-z_>:])(md5|sha1)\(' "${src[@]}"
+    )
+    # Blade: unescaped output of a variable.
+    if [ -d resources/views ]; then
+        report < <(grep -rnE --include='*.blade.php' '\{!!.*\$' resources/views 2>/dev/null | grep -v 'security-ok:' |
+            while IFS=: read -r file line _; do
+                printf 'medium\t%s:%s\t%s\n' "$file" "$line" "Unescaped output: use {{ }} unless the value is trusted HTML."
+            done)
+    fi
+}
+
+config_laravel() {
+    local f line
+
+    # Settings files committed to git, other than the example.
+    while read -r f; do
+        [ -n "$f" ] && finding high "$f" "A settings file is committed: remove it from git and rotate its keys."
+    done < <(git ls-files 2>/dev/null | grep -E '(^|/)\.env(\..+)?$' | grep -vE '\.env\.example$' || true)
+
+    line=$(grep -nE '^APP_KEY=.+' .env.example 2>/dev/null | cut -d: -f1 || true)
+    [ -n "$line" ] && finding high ".env.example:$line" "A key in .env.example: leave APP_KEY empty."
+
+    line=$(grep -nE "env\('APP_DEBUG',\s*true\)" config/app.php 2>/dev/null | grep -v 'security-ok:' | cut -d: -f1 || true)
+    [ -n "$line" ] && finding high "config/app.php:$line" "Debug defaults to on: make the default false."
+
+    line=$(grep -nE "'http_only'\s*=>\s*(false|env\([^,]+,\s*false\))" config/session.php 2>/dev/null | grep -v 'security-ok:' | cut -d: -f1 || true)
+    [ -n "$line" ] && finding medium "config/session.php:$line" "Session cookie readable by scripts: set http_only to true."
+
+    line=$(grep -nE "'secure'\s*=>\s*false" config/session.php 2>/dev/null | grep -v 'security-ok:' | cut -d: -f1 || true)
+    [ -n "$line" ] && finding medium "config/session.php:$line" "Session cookie sent without HTTPS: use env('SESSION_SECURE_COOKIE')."
+
+    line=$(grep -nE "'same_site'\s*=>\s*'none'" config/session.php 2>/dev/null | grep -v 'security-ok:' | cut -d: -f1 || true)
+    [ -n "$line" ] && finding medium "config/session.php:$line" "Session cookie sent on cross-site requests: use lax or strict."
+
+    if ! grep -rqE 'forceHttps\(|forceScheme\(.https.\)' app bootstrap 2>/dev/null; then
+        finding low "app/Providers" "Nothing forces HTTPS: call URL::forceHttps() for production."
+    fi
     return 0
 }
 
-case "${1:-}" in
-    "")   deps
-          echo "Not covered by the DDEV profile: code, secrets, config." >&2 ;;
-    deps) deps ;;
-    code|secrets|config)
-          echo "just security $1 isn't covered by the DDEV profile: add a scanner to scripts/security." >&2; exit 1 ;;
-    *)    echo "Unknown part \"$1\": use code, secrets, deps or config." >&2; exit 1 ;;
-esac
+laravel_only() {
+    [ "$(project_type)" = "laravel" ] && return 0
+    echo "just security $1 has no section for DDEV project type \"$(project_type)\": add one to scripts/security." >&2
+    failing=$((failing + 1))
+    return 1
+}
+
+run() {
+    case "$1" in
+        deps)    echo "== deps"; deps ;;
+        code)    laravel_only code && { echo "== code"; code_laravel; } ;;
+        config)  laravel_only config && { echo "== config"; config_laravel; } ;;
+        secrets) echo "just security secrets isn't covered by the DDEV profile: add a scanner to scripts/security." >&2
+                 failing=$((failing + 1)) ;;
+        *)       echo "Unknown part \"$1\": use code, secrets, deps or config." >&2; exit 1 ;;
+    esac
+}
+
+if [ "$#" -eq 0 ]; then
+    run deps
+    if [ "$(project_type)" = "laravel" ]; then
+        run code
+        run config
+        echo "Not covered by the DDEV profile: secrets." >&2
+    else
+        echo "Not covered by the DDEV profile for type \"$(project_type)\": code, secrets, config." >&2
+    fi
+else
+    for part in "$@"; do run "$part"; done
+fi
+
+if [ "$failing" -gt 0 ]; then
+    echo "$failing to fix." >&2
+    exit 1
+fi
+echo "No high or medium findings."

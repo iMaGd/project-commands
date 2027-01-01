@@ -15,6 +15,19 @@ docker info >/dev/null 2>&1 && ok "container runtime is running" || fail "contai
 
 if [ -f .ddev/config.yaml ] && [ "$(project_type)" = "laravel" ]; then
     [ -f .env ] && ok ".env present" || fail "no .env: run just setup"
+    grep -q '^APP_KEY=.' .env 2>/dev/null && ok "APP_KEY is set" || fail "APP_KEY is empty: run just setup"
+
+    if is_running; then
+        ddev exec test -w storage -a -w bootstrap/cache 2>/dev/null \
+            && ok "storage and bootstrap/cache are writable" \
+            || fail "storage or bootstrap/cache isn't writable inside the web container"
+        ddev composer check-platform-reqs --no-dev >/dev/null 2>&1 \
+            && ok "PHP and its extensions match composer.json" \
+            || fail "PHP or an extension doesn't match composer.json: see ddev composer check-platform-reqs"
+        ddev artisan db:show >/dev/null 2>&1 && ok "the database answers" || fail "the database doesn't answer: see ddev artisan db:show"
+    else
+        fail "the project isn't running, so the app checks were skipped: run just start"
+    fi
 fi
 
 [ "$problems" -eq 0 ] && echo "Ready." || { echo "$problems to fix."; exit 1; }

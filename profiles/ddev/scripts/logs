@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# just logs, DDEV profile: follow the web container's logs.
+# just logs, DDEV profile: follow the app's log (see app_log_command in scripts/lib/ddev.sh).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
 
-ddev logs --follow --tail 20
+$(app_log_command)
