@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# just release, DDEV profile: build the release package from the current tag and a clean working
+# tree, test the zip and record its SHA-256 checksum.
+#   RELEASE_COMMAND set: it builds the package (compiled assets, production Composer packages).
+#   Empty: a WordPress plugin repository is packed from its tracked files, leaving out what
+#   .distignore lists, into <slug>/ inside the zip.
+# just release tag <version> belongs to the project: how a version is set and the changelog
+# written differs too much. Runs scripts/release.before first and scripts/release.local last.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lib/ddev.sh
+require_project
+
+case "${1:-}" in
+    "") ;;
+    tag) echo "just release tag isn't covered by the DDEV profile: add it to scripts/release." >&2; exit 1 ;;
+    *) echo "Unknown step \"$1\": use just release or just release tag <version>." >&2; exit 1 ;;
+esac
+
+plugin=""
+[ "$(project_type)" = "wordpress" ] && [ "$(wp_layout)" = "plugin" ] && plugin=1
+[ -n "$RELEASE_COMMAND" ] || [ -n "$plugin" ] || not_covered release
+
+tag=$(git describe --exact-match --tags 2>/dev/null) || { echo "The current commit has no tag: run just release tag <version> first. Nothing built." >&2; exit 1; }
+[ -z "$(git status --porcelain)" ] || { echo "The working tree has changes: commit or stash them first. Nothing built." >&2; exit 1; }
+version="${tag#v}"
+if [ -n "$plugin" ]; then
+    header=$(wp_header Version)
+    [ "$version" = "$header" ] || { echo "Tag $tag doesn't match the plugin's Version: $header. Nothing built." >&2; exit 1; }
+    slug=$(wp_plugin_slug)
+else
+    slug=$(project_name)
+fi
+
+dir="${RELEASE_DIR%/}"
+package="$dir/$slug-$version.zip"
+mkdir -p "$dir"
+rm -f "$package" "$package.sha256"
+export RELEASE_VERSION="$version" RELEASE_SLUG="$slug" RELEASE_PACKAGE="$package" RELEASE_DIR="$dir"
+
+run_hook release before "$@"
+mutagen_sync
+
+if [ -n "$RELEASE_COMMAND" ]; then
+    # Contract: the command writes RELEASE_PACKAGE. When it keeps its own file name instead, the
+    # one new zip in RELEASE_DIR is taken.
+    marker="$dir/.release-start"
+    touch "$marker"
+    bash -c "$RELEASE_COMMAND"
+    mutagen_sync
+    if [ ! -f "$package" ]; then
+        made=$(find "$dir" -maxdepth 1 -name '*.zip' -newer "$marker" 2>/dev/null)
+        rm -f "$marker"
+        case "$(printf '%s' "$made" | { grep -c . || true; })" in
+            1) package="$made" ;;
+            0) echo "RELEASE_COMMAND made no zip in $dir/: write it to \$RELEASE_PACKAGE ($package)." >&2; exit 1 ;;
+            *) echo "RELEASE_COMMAND made several zips in $dir/: write one, to \$RELEASE_PACKAGE ($package)." >&2; exit 1 ;;
+        esac
+    fi
+    rm -f "$marker"
+else
+    # Tracked files only, so nothing ignored or stray (dev packages, logs, the local site) can
+    # go in: everything git ignores or doesn't track is excluded by its path, as well as what
+    # .distignore lists. A package that needs built files uses RELEASE_COMMAND.
+    list="$dir/.release-untracked"
+    git ls-files --others --ignored --exclude-standard --directory | sed 's|^|/|' > "$list"
+    git ls-files --others --exclude-standard --directory | sed 's|^|/|' >> "$list"
+    echo "/$list" >> "$list"
+    mutagen_sync
+    exclude="--exclude-from=$(printf %q "$list")"
+    [ -f .distignore ] && exclude="$exclude --exclude-from=.distignore"
+    # ddev exec joins its arguments into one shell command, so the values are quoted here.
+    ddev exec "stage=\$(mktemp -d) && rsync -a $exclude ./ \"\$stage/\"$(printf %q "$slug")/ \
+        && (cd \"\$stage\" && zip -qr /var/www/html/$(printf %q "$package") $(printf %q "$slug")) && rm -rf \"\$stage\"" </dev/null
+    rm -f "$list"
+    mutagen_sync
+fi
+
+[ -f "$package" ] || { echo "No package at $package." >&2; exit 1; }
+name=$(basename "$package")
+ddev exec "cd $(printf %q "$(dirname "$package")") && unzip -tq $(printf %q "$name") >/dev/null && sha256sum $(printf %q "$name") > $(printf %q "$name.sha256")" </dev/null \
+    || { echo "$package isn't a valid zip." >&2; exit 1; }
+mutagen_sync
+[ -f "$package.sha256" ] || { echo "No checksum made for $package." >&2; exit 1; }
+echo "Built $package ($(cut -d' ' -f1 "$package.sha256"))"
+run_hook release after "$@"

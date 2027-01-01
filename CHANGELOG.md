@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.6.0 (draft)
+## 0.7.0 (draft)
+
+- DDEV profile: a WordPress section (`type: wordpress`) for a plugin repository (the local site in the docroot, the plugin linked into it) and for a site repository. It covers `doctor`, `setup`, `update`, `reset`, `test` (PHPUnit with the WordPress test library and its own database), `format` and `lint` (`phpcbf` and `phpcs`), `console` (`wp shell`), `clear`, `logs`, `security code` and `config`, and `release` for a plugin.
+- DDEV profile: `just release` builds the package from a tag and a clean tree, with `RELEASE_COMMAND` or, for a plugin, from its tracked files and `.distignore`; then tests the zip and records its SHA-256. Ignored files never go in. `release` has hooks.
+- DDEV profile: WordPress `reset` refuses a site that isn't local (DDEV's database, or environment type `local` or `development`).
+- DDEV profile: new settings `WP_PLUGIN_SLUG`, `WP_PLUGINS`, `WP_TITLE`, `WP_ADMIN_USER`, `WP_ADMIN_PASSWORD`, `WP_ADMIN_EMAIL`, `WP_TESTS_DB`, `RELEASE_COMMAND` and `RELEASE_DIR`.
+
+## 0.6.0
 
 - **Spec change (owner's decision):** `just check` no longer fails on the security pattern scans. In `check`, `code` and `config` findings are reported only; `deps` and `secrets` findings still fail it. `just security` on its own still fails on high and medium findings.
 - Profiles run `scripts/<recipe>.before` first, `scripts/<recipe>.local` last when the recipe passed, and `scripts/<recipe>.always` when it ends either way, for every recipe they fill in that ends on its own.

@@ -11,6 +11,18 @@ case "${1:-}" in
         echo "just clear $1 reaches an environment: the DDEV profile covers local caches only." >&2; exit 1 ;;
 esac
 
+if [ "$(project_type)" = "wordpress" ]; then
+    case "${1:-}" in
+        "")         ddev wp cache flush; ddev wp transient delete --all; ddev wp rewrite flush ;;
+        cache)      ddev wp cache flush ;;
+        transients) ddev wp transient delete --all ;;
+        routes)     ddev wp rewrite flush ;;
+        *) echo "Unknown part \"$1\": use cache, transients or routes." >&2; exit 1 ;;
+    esac
+    run_hook clear after "$@"
+    exit 0
+fi
+
 [ "$(project_type)" = "laravel" ] || not_covered clear
 
 case "${1:-}" in

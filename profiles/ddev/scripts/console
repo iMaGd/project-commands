@@ -7,5 +7,6 @@ require_project
 
 case "$(project_type)" in
     laravel) ddev artisan tinker ;;
+    wordpress) ddev wp shell ;;
     *) not_covered console ;;
 esac

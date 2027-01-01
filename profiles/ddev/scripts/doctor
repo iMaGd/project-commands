@@ -136,4 +136,49 @@ if [ "$(project_type)" = "laravel" ]; then
     fi
 fi
 
+# ---- WordPress
+if [ "$(project_type)" = "wordpress" ]; then
+    docroot=$(wp_docroot)
+    layout=$(wp_layout)
+    ok "WordPress layout: $layout$([ "$layout" = "plugin" ] && echo " ($(wp_main_file), folder $(wp_plugin_slug))")"
+    if [ "$layout" = "plugin" ] && [ -z "$docroot" ]; then
+        fail "a plugin repository needs the local site in its own docroot: set docroot: wordpress in .ddev/config.yaml"
+    fi
+    [ -f "${docroot:-.}/wp-includes/version.php" ] && ok "WordPress core is in ${docroot:-the project folder}" || fail "no WordPress core in ${docroot:-the project folder}: run just setup"
+    if [ "$layout" = "plugin" ] && [ -n "$docroot" ]; then
+        [ -e "$docroot/wp-content/plugins/$(wp_plugin_slug)" ] && ok "the plugin is in the local site" || fail "the plugin isn't in $docroot/wp-content/plugins: run just setup"
+        if [ -n "$docroot" ] && [ -f .distignore ] && ! grep -qE "^/?$docroot/?$" .distignore; then
+            fail "$docroot isn't in .distignore: just release would pack the local site"
+        fi
+    fi
+    # Requires PHP in the plugin header against DDEV's PHP.
+    needs=$(wp_header "Requires PHP")
+    if [ -n "$needs" ]; then
+        php=$(sed -n "s/^php_version:[[:space:]]*[\"']\{0,1\}\([0-9.]*\).*/\1/p" .ddev/config.yaml | head -n 1)
+        if [ -z "$php" ]; then
+            note "the plugin requires PHP $needs; DDEV's PHP version isn't set in .ddev/config.yaml"
+        elif [ "$(printf '%s\n%s\n' "$needs" "$php" | sort -V | head -n 1)" = "$needs" ]; then
+            ok "DDEV's PHP $php meets the plugin's Requires PHP: $needs"
+        else
+            fail "DDEV's PHP $php is older than the plugin's Requires PHP: $needs"
+        fi
+        [ -n "$php" ] && [ "$php" != "$needs" ] && note "tests run on PHP $php, not the lowest supported $needs: CI should cover $needs too"
+    fi
+    if [ -n "$running" ]; then
+        if ddev wp core is-installed >/dev/null 2>&1 </dev/null; then
+            ok "the site is installed"
+            [ "$layout" = "plugin" ] && { ddev wp plugin is-active "$(wp_plugin_slug)" >/dev/null 2>&1 </dev/null && ok "the plugin is active" || fail "the plugin isn't active: run just setup"; }
+        else
+            ddev wp db check >/dev/null 2>&1 </dev/null && fail "the site isn't installed: run just setup" || fail "the database doesn't answer: see ddev wp db check"
+        fi
+        if [ -d tests ] && [ -x vendor/bin/phpunit ] && [ -z "$TEST_COMMAND" ]; then
+            if [ ! -f bin/install-wp-tests.sh ]; then
+                note "no bin/install-wp-tests.sh: just test can't set up the WordPress test library (wp scaffold plugin-tests adds it)"
+            elif ! ddev exec command -v svn >/dev/null 2>&1 </dev/null; then
+                fail "the WordPress test library installer needs svn: add webimage_extra_packages: [subversion] to .ddev/config.yaml, then ddev restart"
+            fi
+        fi
+    fi
+fi
+
 [ "$problems" -eq 0 ] && echo "Ready." || { echo "$problems to fix."; exit 1; }

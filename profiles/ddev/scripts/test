@@ -16,6 +16,9 @@ if [ -n "$TEST_COMMAND" ]; then
 else
     case "$(project_type)" in
         laravel) ddev artisan test "$@" ;;
+        wordpress)
+            [ -x vendor/bin/phpunit ] || { echo "No vendor/bin/phpunit: add PHPUnit and the WordPress test library (wp scaffold plugin-tests), or set TEST_COMMAND." >&2; exit 1; }
+            wp_run_tests "$@" ;;
         *) not_covered test ;;
     esac
 fi

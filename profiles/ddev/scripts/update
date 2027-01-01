@@ -21,6 +21,12 @@ case "$(project_type)" in
         ddev artisan optimize:clear
         publish_package_assets
         ;;
+    wordpress)
+        wp_ensure_core
+        wp_link_plugin
+        ddev wp core update-db
+        ddev wp cache flush
+        ;;
 esac
 
 run_hook update after "$@"

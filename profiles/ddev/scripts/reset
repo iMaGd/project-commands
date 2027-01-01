@@ -30,6 +30,22 @@ case "$(project_type)" in
         ddev artisan optimize:clear
         link_storage
         ;;
+    wordpress)
+        # Only a local site: DDEV's own database, or an environment type of local or development.
+        # A site's settings could point somewhere else.
+        local_site=$(ddev wp eval 'echo DB_HOST, " ", wp_get_environment_type();' --skip-plugins --skip-themes 2>/dev/null </dev/null || true)
+        case "$local_site" in
+            "db "*|"db:3306 "*|*" local"|*" development") ;;
+            *) echo "The site isn't local: its database host and environment type are \"${local_site:-unknown}\". just reset changes DDEV's database (db) or a local or development site only. Nothing changed." >&2; exit 1 ;;
+        esac
+        confirm_target reset "the local WordPress database: everything in it is deleted, data entered by hand included, then installed again${SEED_COMMAND:+ with demo data}"
+        run_hook reset before "$@"
+        ddev snapshot --name "before-reset-$(date +%Y%m%d-%H%M%S)"
+        ddev wp db reset --yes
+        wp_install
+        wp_activate_plugins
+        if [ -n "$SEED_COMMAND" ]; then seed_database; fi
+        ;;
     *) not_covered reset ;;
 esac
 

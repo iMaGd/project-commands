@@ -11,6 +11,11 @@ mutagen_sync
 
 case "$(project_type)" in
     laravel) ddev exec vendor/bin/pint ;;
+    wordpress)
+        [ -x vendor/bin/phpcbf ] || { echo "No vendor/bin/phpcbf: composer require --dev wp-coding-standards/wpcs, with a phpcs.xml.dist." >&2; exit 1; }
+        # phpcbf exits 1 when it fixed everything, 2 when some problems remain.
+        rc=0; ddev exec vendor/bin/phpcbf $(wp_phpcs_args) || rc=$?
+        [ "$rc" -le 1 ] || exit "$rc" ;;
     *) not_covered format ;;
 esac
 

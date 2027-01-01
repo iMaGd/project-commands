@@ -1,6 +1,6 @@
 # DDEV profile
 
-Follows project-commands v0.6.0.
+Follows project-commands v0.7.0.
 
 Scripts for projects that run locally in [DDEV](https://ddev.readthedocs.io). The recipe names and their meanings are the ones in [SPEC.md](../../SPEC.md); only what runs underneath is filled in.
 
@@ -41,6 +41,12 @@ The scripts read the project type from `type:` in `.ddev/config.yaml`. A recipe 
 | `SEED_COMMAND` | Empty | Replaces the default seeding (`artisan db:seed`) in `just setup` and `just reset` |
 | `HOST_TOOLS` | Empty | Commands the project's hooks run on the host (`python3 jq`); `just doctor` checks them |
 | `PUBLISH_ASSETS` | Empty | `no`: `setup` and `update` don't publish package assets |
+| `WP_PLUGIN_SLUG` | Project folder's name | WordPress: the plugin's folder in the local site and in the release package |
+| `WP_PLUGINS` | Empty | WordPress: other plugins to activate in the local site, separated by spaces; installed from the plugin directory when missing |
+| `WP_TITLE`, `WP_ADMIN_USER`, `WP_ADMIN_PASSWORD`, `WP_ADMIN_EMAIL` | `Local site`, `admin`, `admin`, `admin@example.com` | WordPress: the local site's install. For the local site only, never a real password: anyone who reaches the site (through `ddev share`) can sign in with it |
+| `WP_TESTS_DB` | `wordpress_test` | WordPress: the tests' own database |
+| `RELEASE_COMMAND` | Empty | Builds the release package (see Releases); it gets `RELEASE_PACKAGE` and the rest |
+| `RELEASE_DIR` | `releases` | Where release packages go |
 | `SECURITY_PATHS` | Empty | Extra folders for `just security code`; patterns work (`packages/*/src`) |
 | `SECURITY_OK_MARKERS` | Empty | Extra markers that accept a line on purpose, besides `security-ok:`, separated by commas; matched as plain text |
 | `HTTPS_AT_EDGE` | Empty | `yes` when a CDN or proxy enforces HTTPS, so `just security config` doesn't ask the app to |
@@ -54,7 +60,7 @@ A hook is the project's own script in `scripts/`, so it keeps its steps without 
 
 - **`scripts/<recipe>.before`** runs first, **`scripts/<recipe>.local`** runs last when the recipe passed (it is the "after" hook; the name stays from earlier versions), and **`scripts/<recipe>.always`** runs when the recipe ends, passed or failed, even on Ctrl-C. `.always` gets the recipe's exit status as `$1` and `RECIPE_STATUS`, and the recipe keeps that status. Use it to undo what `.before` did (files moved aside for the tests, for example).
 - **Environment:** hooks get the recipe's arguments, run from the DDEV project's folder, and see the settings, `SCRIPTS_DIR` and `REPO_ROOT` (where the justfile is). They may run host tools; list them in `HOST_TOOLS` so `just doctor` checks them. A hook must be executable. A hook can use the profile's helpers: `source "$SCRIPTS_DIR/lib/ddev.sh"`, then for example `ensure_ssh`.
-- **Which recipes:** `setup`, `update`, `reset`, `start`, `stop`, `test`, `format`, `lint`, `check`, `build`, `clear`, `optimize`, `db`, `deps` and `security`. The watchers (`dev`), `logs`, `console` and `shell` have none.
+- **Which recipes:** `setup`, `update`, `reset`, `start`, `stop`, `test`, `format`, `lint`, `check`, `build`, `clear`, `optimize`, `db`, `deps`, `security` and `release`. The watchers (`dev`), `logs`, `console` and `shell` have none.
 - **Where `.before` runs:** in `setup`, after the settings template is copied to `.env` and the SSH keys are loaded, before anything is installed; in `update`, after the SSH keys, before anything is installed; in `reset`, after the confirmation, before the daemons stop and the snapshot.
 - **`check` runs each check's own hooks** (`lint`, `security`, `test`, `build`), so don't repeat their setup in `check.before`. Static checks of the project's own (an audit command) fit best in `lint.local`, so both `just lint` and `just check` run them.
 - **With Mutagen,** `test`, `check`, `build` and `format` sync files again after their `.local` and `.always` hooks, so the container and the host see what the hooks changed.
@@ -123,6 +129,40 @@ The front end's package manager comes from `packageManager` in `package.json`, e
 | `just security code` | A scan for risky patterns: raw SQL built from a variable, shell commands or `eval` with a variable, `unserialize`, mass assignment from all input, mass-assignment protection turned off, unescaped Blade output, weak hashes |
 | `just security config` | Committed settings files, a key in `.env.example`, debug on by default, session cookies readable by scripts, sent without HTTPS or sent cross-site, nothing forcing HTTPS |
 
+**WordPress** (`type: wordpress`)
+
+Two layouts are supported, told apart by the files at the project's root:
+
+- **A plugin repository:** the repository is the plugin. A PHP file at its root has a `Plugin Name:` header. The local site lives in DDEV's docroot (`docroot: wordpress`), which git ignores; `just setup` downloads WordPress into it and links the repository into `wp-content/plugins/<folder>`. The folder is `WP_PLUGIN_SLUG`, else the project folder's name.
+- **A site repository:** the repository is the site, with WordPress in the docroot. Its own code is in `wp-content/mu-plugins` and `wp-content/themes`, plus the folders listed in `SECURITY_PATHS`.
+- **Several plugins that depend on each other** use the site layout, or the plugin layout with a `setup.local` hook that brings in the others. The plugin layout links one plugin only.
+
+Not covered: Bedrock (`type: wp-bedrock`), and a theme repository.
+
+**The plugin link points back at the repository,** which holds the local site: a loop. Every tool the profile runs leaves the docroot out: the security scan, `phpcs`, `phpcbf` and `release`. Mutagen syncs the link as a link (tested: the container sees the same relative link). Tools the project sets up itself must leave the docroot out too: Xdebug path mappings, Composer's class map (`autoload.exclude-from-classmap`), an editor's index.
+
+| Recipe | Runs |
+| --- | --- |
+| `just doctor` | Also: the layout, WordPress core present, the plugin linked and active, the site installed and the database answering; DDEV's PHP against the plugin's `Requires PHP`, with a note that CI should cover that lowest version too; `svn` in the web container when the tests need it; the docroot listed in `.distignore` |
+| `just setup [--no-seed]` | Also: WordPress core when missing (`wp core download`); the plugin link; `wp core install` with the demo admin (`WP_ADMIN_USER`, `WP_ADMIN_PASSWORD`) when the site isn't installed yet; the plugin and `WP_PLUGINS` activated, installing those from the plugin directory when missing; `SEED_COMMAND` on the first run only, unless `--no-seed`. When the database can't be reached, the install fails and `setup` stops |
+| `just update` | Also: core and the plugin link when missing, `wp core update-db`, `wp cache flush` |
+| `just reset` | Refuses unless the site is local: its database host is DDEV's (`db`), or its environment type is `local` or `development`. Then asks; a snapshot; `wp db reset`, then the install and activation as in `setup`, and `SEED_COMMAND` when set |
+| `just test [args]` | PHPUnit with the project's own `phpunit.xml(.dist)` and the WordPress test library, as `wp scaffold plugin-tests` sets it up: the first run creates the test database (`WP_TESTS_DB`, `wordpress_test`), never the site's, and installs the library with `bin/install-wp-tests.sh`. That installer needs `svn` in the web container: `webimage_extra_packages: [subversion]` in `.ddev/config.yaml`. The profile never scaffolds and never writes a PHPUnit or phpcs file |
+| `just format` | `phpcbf` |
+| `just lint` | `phpcs`, then PHPStan when it is installed. Both use the project's ruleset (`phpcs.xml.dist` and the like), else the WordPress standard. `.ddev/`, and in a plugin repository the local site and `releases/`, are always left out |
+| `just console` | `wp shell` |
+| `just clear [part]` | `wp cache flush`, `wp transient delete --all` and `wp rewrite flush`, or one of them: `cache`, `transients`, `routes` |
+| `just logs` | `wp-content/debug.log` followed |
+| `just security code` | A scan of the project's own code: `$wpdb` queries built from a variable without `$wpdb->prepare()`, request data printed as is, request data stored (`update_option`, post meta, `$wpdb->insert`) with no `sanitize_` or `absint` on the line, shell commands or `eval` with a variable, `unserialize`, `extract`, TLS verification turned off, weak hashes. `phpcs` with the WordPress standard finds more (nonces, sanitising, escaping) |
+| `just security config` | In a site repository, committed settings files (`wp-config*.php`, leaving out core's sample and the files DDEV writes): passwords and keys in them, debug turned on, no `DISALLOW_FILE_EDIT`. A plugin repository holds no site settings |
+| `just release` | From a tag that matches the plugin's `Version` (the tag alone outside a plugin), with a clean working tree. `RELEASE_COMMAND` builds the package when set; otherwise a plugin repository is packed from its tracked files into `<folder>/` inside the zip, leaving out what `.distignore` lists. Ignored and untracked files never go in. Then `unzip -t` and a SHA-256 checksum beside the zip. `just release tag` stays the project's own |
+
+`optimize` and `db migrate`/`seed` have no WordPress section.
+
+**Releases.** The package goes to `RELEASE_DIR` (`releases/`; git must ignore it). `RELEASE_COMMAND` runs on the host, from the DDEV folder, with `RELEASE_VERSION`, `RELEASE_SLUG`, `RELEASE_DIR` and `RELEASE_PACKAGE` (`<dir>/<folder>-<version>.zip`) set. It should write the zip to `RELEASE_PACKAGE`; when it keeps its own file name, the one new zip in `RELEASE_DIR` is taken, and several new zips stop the release. Build steps the default packing needs (none, usually) go in `release.before`.
+
+**Tests on an old PHP.** A plugin that supports PHP 7.4 needs PHPUnit 7 to 9 with `yoast/phpunit-polyfills`, the versions the WordPress test library accepts; a newer PHPUnit pulled in later won't run there. Run that PHP in CI; `just doctor` notes when DDEV's PHP is newer than the plugin's `Requires PHP`.
+
 `just dev` with no parts runs every local part that applies: `front` when there is a front end, `queue` when no queue daemon runs, and `logs`. `DEV_PARTS` replaces that list.
 
 The storage link is relative when `symfony/filesystem` is installed, and absolute otherwise.
@@ -139,7 +179,7 @@ The storage link is relative when `symfony/filesystem` is installed, and absolut
 
 ## Adding a framework
 
-Each script that depends on the framework has a `case "$(project_type)"` with one section per DDEV project type. To cover another type (for example `wordpress` or `craftcms`), add a section to each of those scripts and a table to this file. Until then, those recipes stop and name the script to add it to.
+Each script that depends on the framework has a `case "$(project_type)"` with one section per DDEV project type. To cover another type (for example `craftcms`), add a section to each of those scripts and a table to this file. Until then, those recipes stop and name the script to add it to.
 
 ## Not covered
 
@@ -147,6 +187,6 @@ These stay the project's own scripts, as the spec says for profiles:
 
 - Remote groups: `deploy`, `infra`, `edge`, `servers`, `publish`, `upload`, and `just clear <env>`.
 - Data from an environment: `just pull <env>`, `just fetch`, `just pull front`. A project that always needs `just pull front` calls it from its `setup.local` and `update.local` hooks.
-- `just security secrets`, and `code` and `config` outside Laravel: add the project's scanners to `scripts/security`.
-- `just release`.
+- `just security secrets`, and `code` and `config` outside Laravel and WordPress: add the project's scanners to `scripts/security`.
+- `just release tag`, and `just release` without `RELEASE_COMMAND` outside a WordPress plugin repository.
 - Upgrading with Yarn 2 or later, which upgrades by package name: `ddev exec yarn up <package>`.

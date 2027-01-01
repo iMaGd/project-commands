@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # just security [code|secrets|deps|config], DDEV profile. Reports only; never changes a file.
-# Covered: deps for any project; code and config for Laravel. secrets needs the project's own scanner.
+# Covered: deps for any project; code and config for Laravel and WordPress. secrets needs the project's own scanner.
 # A line accepted on purpose carries a comment with "security-ok:" (or a marker listed in
 # SECURITY_OK_MARKERS) followed by the reason; it is skipped. SECURITY_PATHS adds folders to the code scan.
 # High and medium findings fail the run, so just check stops on them; low ones are reported only.
@@ -118,8 +118,89 @@ config_laravel() {
     return 0
 }
 
-laravel_only() {
-    [ "$(project_type)" = "laravel" ] && return 0
+# ---- WordPress
+
+# The code to scan: a plugin repository's own files, or a site's mu-plugins and themes. Add a
+# site's own plugins with SECURITY_PATHS; third-party plugins aren't scanned.
+wp_code_paths() {
+    local docroot entry extra
+    docroot=$(wp_docroot)
+    if [ "$(wp_layout)" = "plugin" ]; then
+        for entry in * ; do
+            case "$entry" in vendor|node_modules|tests|releases|"$docroot") ;; *) echo "$entry" ;; esac
+        done
+    else
+        echo "${docroot:+$docroot/}wp-content/mu-plugins"
+        echo "${docroot:+$docroot/}wp-content/themes"
+    fi
+    for extra in $SECURITY_PATHS; do echo "$extra"; done
+}
+
+# $wpdb queries built from a variable and not passed through $wpdb->prepare ($wpdb->prefix and
+# other $wpdb properties are fine).
+wp_sql_scan() {
+    { grep -rnE --include='*.php' '\$wpdb->(query|get_results|get_row|get_var|get_col)\(' "$@" 2>/dev/null || true; } |
+        { grep -v -- '->prepare(' || true; } | accepted_out |
+        awk -F: '{ rest = $0; sub(/^[^:]*:[^:]*:/, "", rest); sub(/^[^(]*\(/, "", rest); gsub(/\$wpdb/, "", rest);
+                   if (rest ~ /\$/) printf "high\t%s:%s\tA query built from a variable: use $wpdb->prepare().\n", $1, $2 }'
+}
+
+code_wordpress() {
+    local src=()
+    while read -r p; do [ -e "$p" ] && src+=("$p"); done < <(wp_code_paths)
+    [ "${#src[@]}" -gt 0 ] || return 0
+    report < <(
+        wp_sql_scan "${src[@]}"
+        scan high "A shell command or eval with a variable: avoid it, or escape every argument." \
+            '(^|[^A-Za-z_>:])(eval|exec|shell_exec|system|passthru|proc_open|popen)\([^)]*\$' "${src[@]}"
+        scan high "unserialize on data that may come from outside: use JSON." \
+            '(^|[^A-Za-z_])unserialize\(' "${src[@]}"
+        scan high "Request data printed as is: escape it (esc_html, esc_attr, esc_url)." \
+            '(echo|print)[^;]*\$_(GET|POST|REQUEST|COOKIE|SERVER)\[' "${src[@]}"
+        # Request data stored without a sanitize_ or absint wrapper on the same line.
+        { grep -rnE --include='*.php' '(update_option|add_option|update_(post|user|term)_meta|->(insert|update|replace))\([^;]*\$_(GET|POST|REQUEST)\[' "${src[@]}" 2>/dev/null || true; } |
+            { grep -vE 'sanitize_|absint\(|intval\(|wp_kses' || true; } | accepted_out |
+            while IFS=: read -r file line _; do
+                printf 'medium\t%s:%s\t%s\n' "$file" "$line" "Request data stored as is: sanitize it first (sanitize_text_field, absint)."
+            done
+        scan medium "extract() makes variables from data: read the keys you need." \
+            '(^|[^A-Za-z_>:])extract\(' "${src[@]}"
+        scan medium "TLS verification turned off: keep sslverify on." \
+            "[\"']sslverify[\"']\\s*=>\\s*false" "${src[@]}"
+        scan low "A weak hash: wp_hash_password for passwords, hash('sha256', …) otherwise." \
+            '(^|[^A-Za-z_>:])(md5|sha1)\(' "${src[@]}"
+    )
+}
+
+config_wordpress() {
+    local f configs line
+    if [ "$(wp_layout)" = "plugin" ]; then
+        echo "A plugin repository holds no site settings: nothing to check in config." >&2
+        return 0
+    fi
+    # Committed site settings. Left out: core's sample, and the files DDEV writes for local use
+    # (wp-config-ddev.php, and a wp-config.php still marked #ddev-generated).
+    configs=""
+    while read -r f; do
+        [ -f "$f" ] || continue
+        grep -q '#ddev-generated' "$f" && continue
+        configs="$configs $f"
+    done < <(git ls-files 2>/dev/null | grep -E '(^|/)wp-config[^/]*\.php$' | grep -vE 'wp-config-(ddev|sample)\.php$' || true)
+    for f in $configs; do
+        line=$(grep -nE "define\(\s*['\"](DB_PASSWORD|AUTH_KEY|SECURE_AUTH_KEY|LOGGED_IN_KEY|NONCE_KEY)['\"]\s*,\s*['\"][^'\"]+['\"]" "$f" |
+            grep -v 'put your unique phrase here' | accepted_out | head -n 1 | cut -d: -f1 || true)
+        [ -n "$line" ] && finding high "$f:$line" "A password or key committed in the settings: read it from the environment, and rotate it."
+        line=$(grep -nE "define\(\s*['\"]WP_DEBUG['\"]\s*,\s*true" "$f" | accepted_out | head -n 1 | cut -d: -f1 || true)
+        [ -n "$line" ] && finding high "$f:$line" "Debug turned on in committed settings: turn it on only in local settings."
+    done
+    if [ -n "$configs" ] && ! grep -qE "DISALLOW_FILE_EDIT['\"]\s*,\s*true" $configs; then
+        finding medium "$(echo $configs | cut -d' ' -f1)" "The dashboard's file editor is on: define DISALLOW_FILE_EDIT as true."
+    fi
+    return 0
+}
+
+covered() {
+    case "$(project_type)" in laravel|wordpress) return 0 ;; esac
     echo "just security $1 has no section for DDEV project type \"$(project_type)\": add one to scripts/security." >&2
     failing=$((failing + 1))
     return 1
@@ -128,8 +209,8 @@ laravel_only() {
 run() {
     case "$1" in
         deps)    echo "== deps"; deps ;;
-        code)    laravel_only code && { echo "== code"; code_laravel; } ;;
-        config)  laravel_only config && { echo "== config"; config_laravel; } ;;
+        code)    covered code && { echo "== code"; "code_$(project_type)"; } ;;
+        config)  covered config && { echo "== config"; "config_$(project_type)"; } ;;
         secrets) echo "just security secrets isn't covered by the DDEV profile: add a scanner to scripts/security." >&2
                  failing=$((failing + 1)) ;;
         *)       echo "Unknown part \"$1\": use code, secrets, deps or config." >&2; exit 1 ;;
@@ -138,7 +219,7 @@ run() {
 
 if [ "$#" -eq 0 ]; then
     run deps
-    if [ "$(project_type)" = "laravel" ]; then
+    if [ "$(project_type)" = "laravel" ] || [ "$(project_type)" = "wordpress" ]; then
         run code
         run config
         echo "Not covered by the DDEV profile: secrets." >&2

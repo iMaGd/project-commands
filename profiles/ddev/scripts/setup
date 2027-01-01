@@ -39,6 +39,16 @@ case "$(project_type)" in
         link_storage
         publish_package_assets
         ;;
+    wordpress)
+        wp_ensure_core
+        wp_link_plugin
+        # A first run is a site that isn't installed yet. When the database can't be reached,
+        # the install fails and setup stops.
+        first=""
+        ddev wp core is-installed 2>/dev/null </dev/null || { wp_install; first=1; }
+        wp_activate_plugins
+        if [ -n "$first" ] && [ -n "$seed" ] && [ -n "$SEED_COMMAND" ]; then seed_database; fi
+        ;;
 esac
 
 run_hook setup after "$@"

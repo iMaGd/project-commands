@@ -39,6 +39,15 @@ load_settings
 : "${HOST_NODE_VERSION:=}"
 : "${HOST_TOOLS:=}"
 : "${PUBLISH_ASSETS:=}"
+: "${WP_PLUGIN_SLUG:=}"
+: "${WP_PLUGINS:=}"
+: "${WP_TITLE:=Local site}"
+: "${WP_ADMIN_USER:=admin}"
+: "${WP_ADMIN_PASSWORD:=admin}"
+: "${WP_ADMIN_EMAIL:=admin@example.com}"
+: "${WP_TESTS_DB:=wordpress_test}"
+: "${RELEASE_COMMAND:=}"
+: "${RELEASE_DIR:=releases}"
 
 # ---- Project -----------------------------------------------------------------------------------
 
@@ -448,6 +457,10 @@ app_log_command() {
         else
             echo "ddev exec tail -n 20 -F storage/logs/laravel.log"
         fi
+    elif [ "$(project_type)" = "wordpress" ]; then
+        local docroot
+        docroot=$(wp_docroot)
+        echo "ddev exec tail -n 20 -F ${docroot:+$docroot/}wp-content/debug.log"
     else
         echo "ddev logs --follow --tail 20"
     fi
@@ -460,4 +473,110 @@ link_storage() {
     else
         ddev artisan storage:link --force
     fi
+}
+
+# ---- WordPress ---------------------------------------------------------------------------------
+
+# The docroot from .ddev/config.yaml, where WordPress lives ("" means the project folder).
+wp_docroot() {
+    sed -n "s/^docroot:[[:space:]]*[\"']\{0,1\}\([^\"']*\).*/\1/p" .ddev/config.yaml | head -n 1
+}
+
+# The plugin's main file: a top-level PHP file with a "Plugin Name:" header. Empty for a site.
+wp_main_file() {
+    local f
+    for f in *.php; do
+        [ -f "$f" ] && head -n 30 "$f" | grep -qE '^[[:space:]*#@/]*Plugin Name:' && { echo "$f"; return 0; }
+    done
+    return 0
+}
+
+# plugin (the repository is a plugin, developed in a local site in the docroot) or site.
+wp_layout() {
+    [ -n "$(wp_main_file)" ] && echo plugin || echo site
+}
+
+# The plugin's folder name under wp-content/plugins: WP_PLUGIN_SLUG, else the project folder's name.
+wp_plugin_slug() {
+    echo "${WP_PLUGIN_SLUG:-$(basename "$PWD")}"
+}
+
+# A header value from the plugin's main file (Version, Requires PHP).
+wp_header() {
+    local main
+    main=$(wp_main_file)
+    [ -n "$main" ] || return 0
+    head -n 30 "$main" | sed -n "s/^[[:space:]*#@/]*$1:[[:space:]]*\(.*\)$/\1/p" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$//'
+}
+
+# Plugin layout: link the repository into the local site's plugins folder, unless something is
+# there already (a project may mount it instead). The link is relative, so it works in the
+# container and on the host.
+wp_link_plugin() {
+    [ "$(wp_layout)" = "plugin" ] || return 0
+    local docroot plugins target
+    docroot=$(wp_docroot)
+    [ -n "$docroot" ] || { echo "A plugin repository needs WordPress in its own docroot (docroot: wordpress in .ddev/config.yaml)." >&2; return 1; }
+    plugins="$docroot/wp-content/plugins"
+    mkdir -p "$plugins"
+    [ -e "$plugins/$(wp_plugin_slug)" ] || [ -L "$plugins/$(wp_plugin_slug)" ] && return 0
+    target=$(printf '%s' "$plugins" | sed 's|[^/][^/]*|..|g')
+    ln -s "$target" "$plugins/$(wp_plugin_slug)"
+    echo "Linked the plugin into $plugins/$(wp_plugin_slug)"
+}
+
+# Download WordPress when the docroot has no core files yet.
+wp_ensure_core() {
+    local docroot
+    docroot=$(wp_docroot)
+    [ -f "${docroot:-.}/wp-includes/version.php" ] && return 0
+    ddev wp core download --skip-content
+}
+
+# Install the local site with the demo admin, then activate the plugins.
+wp_install() {
+    local url
+    url=$(ddev exec 'printf %s "$DDEV_PRIMARY_URL"' </dev/null)
+    ddev wp core install --url="$url" \
+        --title="$WP_TITLE" --admin_user="$WP_ADMIN_USER" --admin_password="$WP_ADMIN_PASSWORD" \
+        --admin_email="$WP_ADMIN_EMAIL" --skip-email
+}
+
+# Activate the repository's plugin (plugin layout) and WP_PLUGINS, installing those from the
+# plugin directory when missing.
+wp_activate_plugins() {
+    local plugin
+    if [ "$(wp_layout)" = "plugin" ]; then ddev wp plugin activate "$(wp_plugin_slug)"; fi
+    for plugin in $WP_PLUGINS; do
+        ddev wp plugin is-installed "$plugin" 2>/dev/null || ddev wp plugin install "$plugin"
+        ddev wp plugin activate "$plugin"
+    done
+    return 0
+}
+
+# PHPUnit with the WordPress test library, as scaffolded by wp scaffold plugin-tests: create the
+# test database and install the library in the container when missing, then run PHPUnit.
+wp_run_tests() {
+    if [ -f bin/install-wp-tests.sh ] && ! ddev exec test -f /tmp/wordpress-tests-lib/includes/functions.php </dev/null; then
+        ddev exec command -v svn >/dev/null 2>&1 </dev/null || {
+            echo "The WordPress test library installer needs svn in the web container: add webimage_extra_packages: [subversion] to .ddev/config.yaml, then ddev restart." >&2
+            return 1
+        }
+        ddev exec "mysql -uroot -proot -hdb -e 'CREATE DATABASE IF NOT EXISTS \`$WP_TESTS_DB\`'" </dev/null
+        ddev exec bash bin/install-wp-tests.sh "$WP_TESTS_DB" root root db latest true </dev/null
+    fi
+    ddev exec vendor/bin/phpunit "$@"
+}
+
+# phpcs and phpcbf use the project's ruleset (phpcs.xml.dist and the like); without one, the
+# WordPress standard over the project. DDEV's own folder is always left out, and so are the local
+# site and release packages in a plugin repository; --ignore adds to the ruleset's own patterns.
+wp_phpcs_args() {
+    local f docroot skip=".ddev/*"
+    docroot=$(wp_docroot)
+    [ "$(wp_layout)" = "plugin" ] && skip="$skip,${docroot:+$docroot/*,}releases/*"
+    for f in .phpcs.xml phpcs.xml .phpcs.xml.dist phpcs.xml.dist; do
+        [ -f "$f" ] && { [ -n "$skip" ] && echo "--ignore=$skip"; return 0; }
+    done
+    echo "--standard=WordPress --extensions=php --ignore=vendor/*,node_modules/*${skip:+,$skip} ."
 }
