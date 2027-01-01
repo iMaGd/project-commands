@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# just dev [part…], DDEV profile: run the watchers side by side, each line marked with its part.
+# Ctrl-C stops them all; if one stops with an error, the rest stop too.
+# Parts: front, queue, schedule, logs. DEV_PARTS in the environment sets the default list.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lib/ddev.sh
+require_project
+
+command_for() {
+    case "$1" in
+        front)    has_front || return 1; echo "ddev npm run dev" ;;
+        queue)    [ "$(project_type)" = "laravel" ] || return 1; echo "ddev artisan queue:listen --tries=1" ;;
+        schedule) [ "$(project_type)" = "laravel" ] || return 1; echo "ddev artisan schedule:work" ;;
+        logs)     echo "ddev logs --follow --tail 20" ;;
+        *)        return 2 ;;
+    esac
+}
+
+if [ "$#" -gt 0 ]; then parts=("$@"); else read -r -a parts <<< "${DEV_PARTS:-front queue logs}"; fi
+
+# Check every part before starting any.
+for part in "${parts[@]}"; do
+    status=0; command_for "$part" >/dev/null || status=$?
+    [ "$status" -eq 2 ] && { echo "Unknown part \"$part\": use front, queue, schedule or logs." >&2; exit 1; }
+    [ "$status" -eq 1 ] && { echo "Part \"$part\" doesn't apply to this project." >&2; exit 1; }
+done
+
+ensure_started
+
+# Each watcher runs in its own process group, so stopping it stops everything it started.
+set -m
+pids=()
+names=()
+for part in "${parts[@]}"; do
+    cmd=$(command_for "$part")
+    ( $cmd 2>&1 | awk -v p="[$part] " '{ print p $0; fflush() }' ) &
+    pids+=("$!")
+    names+=("$part")
+done
+
+stop_all() {
+    for pid in "${pids[@]}"; do kill -- "-$pid" 2>/dev/null || true; done
+    wait 2>/dev/null || true
+}
+trap 'stop_all; exit 130' INT TERM
+
+while :; do
+    for i in "${!pids[@]}"; do
+        if ! kill -0 "${pids[$i]}" 2>/dev/null; then
+            status=0; wait "${pids[$i]}" || status=$?
+            echo "The ${names[$i]} watcher stopped (exit $status). Stopping the rest." >&2
+            stop_all
+            exit 1
+        fi
+    done
+    sleep 1
+done

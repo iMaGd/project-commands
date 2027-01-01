@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# just setup, DDEV profile. Safe to run again: it never overwrites settings, keys or data.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lib/ddev.sh
+require_project
+
+ensure_started
+if [ -f composer.json ]; then ddev composer install --no-interaction; fi
+if has_front; then ddev npm ci; fi
+
+case "$(project_type)" in
+    laravel)
+        if [ ! -f .env ]; then
+            cp .env.example .env
+            ddev artisan key:generate
+        fi
+        # Seed only on the first run, when the database has no migrations yet.
+        if ddev artisan migrate:status >/dev/null 2>&1; then
+            ddev artisan migrate --no-interaction
+        else
+            ddev artisan migrate --seed --no-interaction
+        fi
+        [ -e public/storage ] || [ -L public/storage ] || ddev artisan storage:link
+        ;;
+esac

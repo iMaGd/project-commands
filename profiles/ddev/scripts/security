@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# just security [code|secrets|deps|config], DDEV profile. Reports only.
+# The profile covers deps; code, secrets and config need the project's own scanners.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lib/ddev.sh
+require_project
+
+deps() {
+    if [ -f composer.json ]; then ddev composer audit; fi
+    if has_front; then ddev npm audit; fi
+    return 0
+}
+
+case "${1:-}" in
+    "")   deps
+          echo "Not covered by the DDEV profile: code, secrets, config." >&2 ;;
+    deps) deps ;;
+    code|secrets|config)
+          echo "just security $1 isn't covered by the DDEV profile: add a scanner to scripts/security." >&2; exit 1 ;;
+    *)    echo "Unknown part \"$1\": use code, secrets, deps or config." >&2; exit 1 ;;
+esac

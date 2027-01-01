@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# just test [args], DDEV profile.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lib/ddev.sh
+require_project
+
+case "$(project_type)" in
+    laravel) ddev artisan test "$@" ;;
+    *) not_covered test ;;
+esac

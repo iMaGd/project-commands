@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0 (draft)
+
+- New: profiles, which fill in the scripts for one local stack without changing any name.
+- First profile: `profiles/ddev/`, a generic DDEV base with a Laravel section.
+
 ## 0.2.1 (draft)
 
 - Rule 1 reworded: names are short, lowercase words naming the job, not only verbs.

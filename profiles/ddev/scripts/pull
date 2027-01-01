@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# just pull, DDEV profile: git only. just pull front and just pull <env> belong to the project.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+case "${1:-}" in
+    "") git pull --ff-only ;;
+    *) echo "just pull $* isn't covered by the DDEV profile: add it to scripts/pull." >&2; exit 1 ;;
+esac

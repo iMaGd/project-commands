@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# just logs, DDEV profile: follow the web container's logs.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lib/ddev.sh
+require_project
+
+ddev logs --follow --tail 20

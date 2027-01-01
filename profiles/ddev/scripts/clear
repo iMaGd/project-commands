@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# just clear [part], DDEV profile. Local caches only; just clear <env> belongs to the project.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lib/ddev.sh
+require_project
+
+case "${1:-}" in
+    stage|preprod|prod|production|staging)
+        echo "just clear $1 reaches an environment: the DDEV profile covers local caches only." >&2; exit 1 ;;
+esac
+
+[ "$(project_type)" = "laravel" ] || not_covered clear
+
+case "${1:-}" in
+    "")     ddev artisan optimize:clear ;;
+    cache)  ddev artisan cache:clear ;;
+    config) ddev artisan config:clear ;;
+    routes) ddev artisan route:clear ;;
+    views)  ddev artisan view:clear ;;
+    *) echo "Unknown part \"$1\": use cache, config, routes or views." >&2; exit 1 ;;
+esac

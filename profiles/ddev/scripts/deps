@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# just deps outdated|upgrade, DDEV profile. Never part of just update.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lib/ddev.sh
+require_project
+
+case "${1:-}" in
+    outdated)
+        if [ -f composer.json ]; then ddev composer outdated --direct; fi
+        if has_front; then ddev npm outdated || true; fi ;;
+    upgrade)
+        if [ -f composer.json ]; then ddev composer update; fi
+        if has_front; then ddev npm update; fi ;;
+    *) echo "Use just deps outdated or just deps upgrade." >&2; exit 1 ;;
+esac

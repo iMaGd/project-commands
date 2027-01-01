@@ -7,7 +7,7 @@ The full rules are in [SPEC.md](SPEC.md).
 ## Quick start
 
 1. Install just 1.60.0 or later (see [Installing just](#installing-just)).
-2. Copy `templates/justfile` and `templates/scripts/` into your project's root.
+2. Copy `templates/justfile` and `templates/scripts/` into your project's root. If a profile matches your local stack, copy its `scripts/` over them (see [Profiles](#profiles)).
 3. Fill in the scripts your project needs, and delete the recipes it doesn't. Never rename them.
 4. Run `just` to see the list.
 
@@ -113,6 +113,14 @@ just deps outdated | upgrade
 
 Remote changes ask for the target's name to be typed. Without a terminal, set `CONFIRM=<target>`.
 
+## Profiles
+
+A profile fills in the scripts for one local stack. The recipe names never change; only what runs underneath.
+
+| Profile | Local stack | Frameworks |
+| --- | --- | --- |
+| [`profiles/ddev/`](profiles/ddev/PROFILE.md) | DDEV | Any DDEV project for the basics; Laravel in full |
+
 ## How it fits together
 
 - **The justfile only names things.** Each recipe calls a script in `scripts/`.
@@ -122,7 +130,7 @@ Remote changes ask for the target's name to be typed. Without a terminal, set `C
 ## Adopting it
 
 - **Copy once, then own it.** just can't import a file from a URL, and a copied justfile works on a fresh clone before anything is installed.
-- **Say which version you follow** in the comment at the top of your justfile: `# Follows project-commands v0.2.1`.
+- **Say which version you follow** in the comment at the top of your justfile: `# Follows project-commands v0.3.0`.
 - **Point your agents at it.** Add a line to your `AGENTS.md` or `CLAUDE.md` linking to the version of `SPEC.md` you follow.
 - **Keep it out of production.** The justfile and `scripts/` are development tools: leave them out of your deploy package (for example with `export-ignore` in `.gitattributes`).
 
@@ -137,6 +145,7 @@ Remote changes ask for the target's name to be typed. Without a terminal, set `C
 | `examples/containers/` | Scripts for a project whose services run in containers |
 | `examples/npm-only/` | Scripts for a project with a package manager alone |
 | `examples/plugin/` | Release and publish scripts for a plugin |
+| `profiles/ddev/` | Filled-in scripts for projects that run locally in DDEV |
 
 ## Versions
 

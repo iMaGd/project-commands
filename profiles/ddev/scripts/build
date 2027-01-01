@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# just build [front], DDEV profile. Both build the front-end assets: the back end has no build step.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lib/ddev.sh
+require_project
+
+case "${1:-}" in
+    ""|front) has_front || { echo "No package-lock.json: nothing to build." >&2; exit 1; }
+              ddev npm run build ;;
+    *) echo "Unknown part \"$1\": use just build or just build front." >&2; exit 1 ;;
+esac

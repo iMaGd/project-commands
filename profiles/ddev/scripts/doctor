@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# just doctor, DDEV profile: check this machine and change nothing.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lib/ddev.sh
+
+problems=0
+ok()   { echo "ok    $1"; }
+fail() { echo "fix   $1"; problems=$((problems + 1)); }
+
+command -v just >/dev/null && ok "just $(just --version | cut -d" " -f2)" || fail "just is missing: see the project-commands README"
+if command -v ddev >/dev/null; then ok "$(ddev --version)"; else fail "ddev is missing: see ddev.readthedocs.io"; fi
+docker info >/dev/null 2>&1 && ok "container runtime is running" || fail "container runtime isn't running: start it"
+[ -f .ddev/config.yaml ] && ok "DDEV project type: $(project_type)" || fail "no .ddev/config.yaml: run ddev config"
+
+if [ -f .ddev/config.yaml ] && [ "$(project_type)" = "laravel" ]; then
+    [ -f .env ] && ok ".env present" || fail "no .env: run just setup"
+fi
+
+[ "$problems" -eq 0 ] && echo "Ready." || { echo "$problems to fix."; exit 1; }

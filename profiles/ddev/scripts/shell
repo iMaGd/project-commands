@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# just shell (and just ssh), DDEV profile: a shell in the web container.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lib/ddev.sh
+require_project
+
+ddev ssh

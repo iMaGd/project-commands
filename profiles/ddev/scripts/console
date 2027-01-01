@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# just console, DDEV profile: an interactive session inside the local app.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lib/ddev.sh
+require_project
+
+case "$(project_type)" in
+    laravel) ddev artisan tinker ;;
+    *) not_covered console ;;
+esac

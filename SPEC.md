@@ -1,6 +1,6 @@
 # Project commands
 
-Version 0.2.1 (draft)
+Version 0.3.0 (draft)
 
 Every project names its [`just`](https://just.systems) recipes the same way, whatever runs underneath, so anyone moving between projects types the same words.
 
@@ -290,6 +290,19 @@ A recipe that changes anything outside the laptop names its target, and its scri
 - **What is printed:** the environment, the kind of hosting, a server count or an account alias. Never a secret, host or address.
 - **A production deploy refuses uncommitted changes.**
 - **Local-only recipes** (`reset`, `setup`) refuse to run against anything but the local environment.
+
+## Profiles
+
+A profile fills in the scripts for one local stack, so projects on that stack don't each write their own. Profiles live in this repository under `profiles/<name>/`, named after the stack.
+
+- **Scripts only.** A profile never adds, renames or redefines a shared recipe: the names, meanings and refusals in this spec hold unchanged.
+- **`PROFILE.md`** states the spec version the profile follows, what the machine needs, what each recipe runs, and any extra rules.
+- **Extra rules may only narrow the spec,** for example "run every tool inside the local environment, never on the host".
+- **Local recipes only.** Remote groups (`deploy`, `infra`, `edge`, `servers`, `publish`, `upload`) and data from an environment stay the project's own scripts.
+- **Framework sections.** A profile may cover several frameworks on one stack. It picks the section from the project's own settings, and stops with a clear message for a framework it doesn't cover.
+- **Adopting one:** copy `templates/`, then the profile's `scripts/` over `scripts/`. From then on the project owns the scripts, as with the template.
+- **Tool names** may appear in a profile's folder name and scripts, never in a recipe name.
+- **One version for the repository.** A profile follows the spec version it is released with; a new profile is a minor version.
 
 ## Rejected names
 

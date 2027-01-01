@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# just optimize, DDEV profile: build the caches as production does. just clear undoes it.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lib/ddev.sh
+require_project
+
+case "$(project_type)" in
+    laravel) ddev artisan optimize ;;
+    *) not_covered optimize ;;
+esac

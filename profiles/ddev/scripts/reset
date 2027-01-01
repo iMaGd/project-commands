@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# just reset, DDEV profile: rebuild the local database and demo data. Takes a DDEV snapshot
+# first, so ddev snapshot restore can undo it.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lib/ddev.sh
+require_project
+source scripts/lib/confirm.sh
+
+case "$(project_type)" in
+    laravel)
+        require_local_app
+        confirm_target reset "the local database: it is rebuilt from scratch"
+        ddev snapshot --name "before-reset-$(date +%Y%m%d-%H%M%S)"
+        ddev artisan migrate:fresh --seed --no-interaction
+        ;;
+    *) not_covered reset ;;
+esac

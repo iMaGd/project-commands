@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# just format, DDEV profile: fix the code style.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lib/ddev.sh
+require_project
+
+case "$(project_type)" in
+    laravel) ddev exec vendor/bin/pint ;;
+    *) not_covered format ;;
+esac

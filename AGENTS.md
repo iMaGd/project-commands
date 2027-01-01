@@ -6,7 +6,7 @@ This repository is a public spec: one set of `just` command names for every proj
 
 - **A spec, not a tool.** Projects copy `templates/justfile` and `templates/scripts/` once, then own them. Nothing here is installed as a dependency, and nothing runs in production.
 - **Names only.** The justfile names things; each recipe calls a script in `scripts/`. The scripts do the work with the project's own tools, and CI calls the scripts directly.
-- **Stack-neutral.** The spec must never name an underlying tool in a command name (no Docker, DDEV, npm, artisan, Terraform or OpenTofu). Tools may appear only inside example scripts under `examples/`.
+- **Stack-neutral.** The spec must never name an underlying tool in a command name (no Docker, DDEV, npm, artisan, Terraform or OpenTofu). Tools may appear only inside `examples/` and `profiles/`.
 
 ## Decisions already made (don't reopen without the owner)
 
@@ -26,6 +26,7 @@ These came from the owner's review, one by one:
 - **`servers` group, action first:** `just servers <action> <target>` with `find`, `ping`, `run`, `patch`, `reboot`, `report`, `logs`, `diagnose`. The owner chose action first here because host names are open-ended; every other group stays target first. The owner picked the name `servers` over `hosts`, `fleet` and `nodes`.
 - **Provider-specific actions are flags:** `just servers reboot web-3 --ec2` (the owner's choice over `--hard` and `ec2-reboot`). Provider names never go in a command name.
 - **`diagnose`, not `diag`;** `status` is the quick health check, `diagnose` gathers evidence after an incident.
+- **Profiles live on `main` under `profiles/<name>/`,** not on branches that follow `main`. They fill in scripts for one local stack and never change a name. `profiles/ddev/` is a generic DDEV base with a Laravel section, picked from the project type in `.ddev/config.yaml`. Profiles share the repository's version.
 - **Minimum just version: 1.60.0.**
 
 ## Safety rules the spec carries

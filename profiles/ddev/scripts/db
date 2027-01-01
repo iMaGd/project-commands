@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# just db migrate|seed|import <file>, DDEV profile.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lib/ddev.sh
+require_project
+source scripts/lib/confirm.sh
+
+case "${1:-}" in
+    migrate)
+        [ "$(project_type)" = "laravel" ] || not_covered db
+        ddev artisan migrate --no-interaction ;;
+    seed)
+        [ "$(project_type)" = "laravel" ] || not_covered db
+        ddev artisan db:seed --no-interaction ;;
+    import)
+        file="${2:?Name the file, for example: just db import dumps/stage.sql.gz}"
+        [ -f "$file" ] || { echo "No file at $file. Nothing changed." >&2; exit 1; }
+        confirm_target import "the local database: it is replaced with $file"
+        ddev snapshot --name "before-import-$(date +%Y%m%d-%H%M%S)"
+        ddev import-db --file="$file" ;;
+    *) echo "Use just db migrate, just db seed or just db import <file>." >&2; exit 1 ;;
+esac

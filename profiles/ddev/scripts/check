@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# just check, DDEV profile: every check CI runs before a deploy, in the same order.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+./scripts/lint
+./scripts/security
+./scripts/test
+if [ -f package-lock.json ]; then ./scripts/build; fi

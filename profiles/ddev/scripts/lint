@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# just lint, DDEV profile: report problems and change nothing.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lib/ddev.sh
+require_project
+
+case "$(project_type)" in
+    laravel)
+        ddev exec vendor/bin/pint --test
+        if [ -x vendor/bin/phpstan ]; then ddev exec vendor/bin/phpstan analyse --no-progress; fi
+        ;;
+    *) not_covered lint ;;
+esac

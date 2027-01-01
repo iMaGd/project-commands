@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# just stop, DDEV profile. Stops this project only, never other DDEV projects.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lib/ddev.sh
+require_project
+
+ddev stop

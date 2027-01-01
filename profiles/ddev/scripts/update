@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# just update, DDEV profile: locked dependencies and pending database changes. Never runs git.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lib/ddev.sh
+require_project
+
+ensure_started
+if [ -f composer.json ]; then ddev composer install --no-interaction; fi
+if has_front; then ddev npm ci; fi
+
+case "$(project_type)" in
+    laravel) ddev artisan migrate --no-interaction ;;
+esac
