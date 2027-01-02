@@ -22,7 +22,7 @@ case "${1:-}" in
         ensure_ssh
         # The lock files are written in the container: sync them to the host at the end.
         RECIPE_SYNC_AT_END=1
-        if [ -f composer.json ]; then ddev composer update; fi
+        if [ -f composer.json ]; then ddev exec composer update; fi
         if has_front; then run_front upgrade; fi ;;
     *) echo "Use just deps outdated or just deps upgrade." >&2; exit 1 ;;
 esac

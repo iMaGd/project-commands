@@ -1,6 +1,6 @@
 # DDEV profile
 
-Follows project-commands v0.15.0.
+Follows project-commands v0.15.1.
 
 Scripts for projects that run locally in [DDEV](https://ddev.readthedocs.io). The recipe names and their meanings are the ones in [SPEC.md](../../SPEC.md); only what runs underneath is filled in.
 
@@ -229,7 +229,7 @@ The storage link is relative when `symfony/filesystem` is installed, and absolut
 - **The baseline is committed, reviewed like code, and written again only on purpose.** `--baseline` refuses when the file exists. `just security --baseline --update` rewrites it and lists each change with its count (`+1`, `-1`), so the commit's reviewer sees what was accepted. `just security` counts the accepted findings, and, when both `code` and `config` ran, the entries no longer found, so the file can shrink; neither fails the run.
 - **Private keys committed under `.ddev/`** (`id_rsa`, `id_ed25519`, `id_ecdsa`, `*.pem`, `*.key`, `*.p12`) are a high finding for every project type (`key-committed`, in `secrets`): `homeadditions` is copied into the container's home. Like other committed secrets, they are never accepted by the baseline.
 - **A test value that looks like a token** (a sample JWT in a test) is accepted like any other line, with `security-ok:` and the reason on its line.
-- **Secrets are never printed.** `doctor`, `security` and `setup` name the settings (`CRAFT_SECURITY_KEY`, `WP_ADMIN_PASSWORD`, `CRAFT_ADMIN_PASSWORD`), never their values.
+- **Secrets are never printed.** `doctor`, `security` and `setup` name the settings (`CRAFT_SECURITY_KEY`, `WP_ADMIN_PASSWORD`, `CRAFT_ADMIN_PASSWORD`), never their values. The demo admin passwords go to the installers on standard input, never on a command line, where `ps` would show them.
 - **DDEV's own `.ddev/.env*` files** hold local values, so they count as committed settings only when one holds a key, secret, token or password with a value. The one value accepted is DDEV's local `db`, and only for database variables (`DB_*`, `CRAFT_DB_*`): an `API_TOKEN` of `db` still counts.
 - **Committed secrets are never accepted:** a committed settings file, a key in `.env.example`, a password or key in `wp-config*.php`, a token in the code. `--baseline` covers `code` and `config`: it prints the secrets `config` finds and exits 1. A project with keys in git adopts `just security` strictly only after removing and rotating them, which is its owner's work.
 - **"Nothing forces HTTPS" has a folder and no line,** so the baseline keeps it with an empty text. When the edge (a CDN or proxy) enforces HTTPS, set `HTTPS_AT_EDGE=yes` instead.

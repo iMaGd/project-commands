@@ -28,7 +28,9 @@ run_hook setup before "$@"
 # Installs write lock files and settings in the container: sync them to the host at the end.
 RECIPE_SYNC_AT_END=1
 mutagen_sync
-if [ -f composer.json ]; then ddev composer install --no-interaction; fi
+# ddev exec, not ddev composer: DDEV prints Composer's output twice, the second copy with no final
+# newline, so the next line ran into it.
+if [ -f composer.json ]; then ddev exec composer install --no-interaction; fi
 if has_front; then run_front install; fi
 
 case "$(project_type)" in

@@ -777,13 +777,16 @@ wp_ensure_core() {
     ddev wp core download --skip-content
 }
 
-# Install the local site with the demo admin, then activate the plugins.
+# Install the local site with the demo admin, then activate the plugins. The password goes in on
+# standard input (WP-CLI's --prompt), never on a command line, which ps shows. --quiet, because
+# --prompt prints the whole command back, password included; errors still show.
 wp_install() {
     local url
     url=$(ddev exec 'printf %s "$DDEV_PRIMARY_URL"' </dev/null)
-    ddev wp core install --url="$url" \
-        --title="$WP_TITLE" --admin_user="$WP_ADMIN_USER" --admin_password="$WP_ADMIN_PASSWORD" \
-        --admin_email="$WP_ADMIN_EMAIL" --skip-email
+    printf '%s\n' "$WP_ADMIN_PASSWORD" | ddev wp core install --url="$url" \
+        --title="$WP_TITLE" --admin_user="$WP_ADMIN_USER" --prompt=admin_password \
+        --admin_email="$WP_ADMIN_EMAIL" --skip-email --quiet
+    echo "Installed WordPress at $url."
 }
 
 # Activate the repository's plugin (plugin layout) and WP_PLUGINS, installing those from the
@@ -838,12 +841,17 @@ craft_installed() {
 }
 
 # Install Craft with the demo admin. With a project config in config/project, the install
-# applies it.
+# applies it. The password goes in on standard input and reaches Craft's installer through the
+# environment, never on a command line, which ps shows.
 craft_install() {
-    local url
+    local url args
     url=$(ddev exec 'printf %s "$DDEV_PRIMARY_URL"' </dev/null)
-    ddev craft install/craft --interactive=0 --username="$CRAFT_ADMIN_USER" --password="$CRAFT_ADMIN_PASSWORD" \
-        --email="$CRAFT_ADMIN_EMAIL" --site-name="$CRAFT_SITE_NAME" --site-url="$url" --language=en </dev/null
+    args=$(printf '%q ' --interactive=0 --username="$CRAFT_ADMIN_USER" --email="$CRAFT_ADMIN_EMAIL" \
+        --site-name="$CRAFT_SITE_NAME" --site-url="$url" --language=en)
+    printf '%s\n' "$CRAFT_ADMIN_PASSWORD" | ddev exec 'IFS= read -r CRAFT_INSTALL_PASSWORD; export CRAFT_INSTALL_PASSWORD
+        php -r '"'"'$_SERVER["argv"] = array_merge(["craft", "install/craft", "--password=" . getenv("CRAFT_INSTALL_PASSWORD")], array_slice($argv, 1));
+            $_SERVER["argc"] = count($_SERVER["argv"]); require "bootstrap.php";
+            $app = require CRAFT_VENDOR_PATH . "/craftcms/cms/bootstrap/console.php"; exit($app->run());'"'"' -- '"$args"
 }
 
 # "<database host> <environment>" as Craft itself sees them (config/db.php can override the

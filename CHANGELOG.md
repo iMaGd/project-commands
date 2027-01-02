@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.1 (draft)
+
+- DDEV profile: `setup` gives the demo admin password to the WordPress and Craft CMS installers on standard input, never on a command line, where any local user could read it with `ps`.
+- DDEV profile: `setup`, `update` and `deps upgrade` run Composer with `ddev exec`. `ddev composer` printed Composer's output twice, the second copy without a final newline, so the next line ran into it (Craft's "Generated the app ID and security key" line).
+
 ## 0.15.0 (draft)
 
 ### Changed
