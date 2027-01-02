@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.2 (draft)
+
+- DDEV profile: `security code` function rules (`shell-exec`, `unserialize`, `extract`, `weak-hash`) match bare calls only. A method named `system` (`public static function system(...)`), a method or static call (`->system(`, `::system(`), a variable function and a namespaced function of the same name are no longer findings; `\system(` still is.
+
 ## 0.15.1 (draft)
 
 - DDEV profile: `setup` gives the demo admin password to the WordPress and Craft CMS installers on standard input, never on a command line, where any local user could read it with `ps`.

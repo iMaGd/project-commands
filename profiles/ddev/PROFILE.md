@@ -1,6 +1,6 @@
 # DDEV profile
 
-Follows project-commands v0.15.1.
+Follows project-commands v0.15.2.
 
 Scripts for projects that run locally in [DDEV](https://ddev.readthedocs.io). The recipe names and their meanings are the ones in [SPEC.md](../../SPEC.md); only what runs underneath is filled in.
 
@@ -235,6 +235,7 @@ The storage link is relative when `symfony/filesystem` is installed, and absolut
 - **"Nothing forces HTTPS" has a folder and no line,** so the baseline keeps it with an empty text. When the edge (a CDN or proxy) enforces HTTPS, set `HTTPS_AT_EDGE=yes` instead.
 - **Other audits keep their own baselines.** A project that runs another audit tool (from `lint.local`, say) keeps that tool's own accepted list; this baseline covers only the profile's scans.
 - **The working files** sit next to the baseline, never in the system temp folder, and are removed however the run ends.
+- **Function rules match bare calls only** (`system(`, `\system(`): not a method or static call (`->system(`, `::system(`), a function declaration, a variable function (`$system(`) or a namespaced function of the same name. This holds for `shell-exec`, `unserialize`, `extract` and `weak-hash`.
 - **The code scan matches patterns.** It finds the common mistakes quickly; it doesn't follow data through the app the way a full analyser does.
 
 ## Adding a framework

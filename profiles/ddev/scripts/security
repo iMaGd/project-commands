@@ -170,6 +170,13 @@ sha256() {
     if command -v sha256sum >/dev/null; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi
 }
 
+# A bare call of a PHP function: not a method (->, ::), a variable ($system), part of a longer
+# name, or a namespaced function of the same name (App\system); a global one (\system) counts.
+# Add php_fn_decl as SCAN_WITHOUT so a declaration (function system(...)) isn't taken for a call.
+php_call='(^|[^A-Za-z0-9_$>:\]|(^|[^A-Za-z0-9_\])\\)'
+php_fn_decl() { printf 'function[[:space:]]+&?(%s)[[:space:]]*\\(' "$1"; }
+shell_fns='eval|exec|shell_exec|system|passthru|proc_open|popen'
+
 # scan <severity> <rule> <what to do> <extended regex> <path…>: one finding per matching line.
 # SCAN_WITH=<regex> keeps only the lines that also match it; SCAN_WITHOUT=<regex> drops them.
 scan() {
@@ -304,16 +311,16 @@ code_laravel() {
     report < <(
         SCAN_WITHOUT="$bound" scan high sql-raw "Raw SQL built from a variable: pass values as bindings." "$raw" "${src[@]}"
         SCAN_WITH="$bound" scan low sql-raw "Raw SQL with bindings and a variable in the SQL: column names from code are safe; values must be bound. Mark the line security-ok: if it is." "$raw" "${src[@]}"
-        scan high shell-exec "A shell command or eval with a variable: avoid it, or escape every argument." \
-            '(^|[^A-Za-z_>:])(eval|exec|shell_exec|system|passthru|proc_open|popen)\([^)]*\$' "${src[@]}"
-        scan high unserialize "unserialize on data that may come from outside: use JSON." \
-            'unserialize\(' "${src[@]}"
+        SCAN_WITHOUT="$(php_fn_decl "$shell_fns")" scan high shell-exec "A shell command or eval with a variable: avoid it, or escape every argument." \
+            "$php_call($shell_fns)"'\([^)]*\$' "${src[@]}"
+        SCAN_WITHOUT="$(php_fn_decl unserialize)" scan high unserialize "unserialize on data that may come from outside: use JSON." \
+            "${php_call}unserialize\\(" "${src[@]}"
         scan medium mass-assignment "Mass assignment from all input: pass \$request->validated() instead." \
             '(fill|create|update|forceFill|forceCreate|firstOrCreate|updateOrCreate)\([^)]*(\$request->all\(\)|request\(\)->all\(\))' "${src[@]}"
         scan medium unguarded "Mass-assignment protection turned off: list \$fillable instead." \
             '(::unguard\(|\$guarded\s*=\s*\[\s*\])' "${src[@]}"
-        scan low weak-hash "A weak hash: Hash::make for passwords, hash('sha256', …) otherwise." \
-            '(^|[^A-Za-z_>:])(md5|sha1)\(' "${src[@]}"
+        SCAN_WITHOUT="$(php_fn_decl 'md5|sha1')" scan low weak-hash "A weak hash: Hash::make for passwords, hash('sha256', …) otherwise." \
+            "$php_call(md5|sha1)\\(" "${src[@]}"
     )
     # Blade: unescaped output of a variable.
     if [ -d resources/views ]; then
@@ -383,10 +390,10 @@ code_wordpress() {
     [ "${#src[@]}" -gt 0 ] || return 0
     report < <(
         wp_sql_scan "${src[@]}"
-        scan high shell-exec "A shell command or eval with a variable: avoid it, or escape every argument." \
-            '(^|[^A-Za-z_>:])(eval|exec|shell_exec|system|passthru|proc_open|popen)\([^)]*\$' "${src[@]}"
-        scan high unserialize "unserialize on data that may come from outside: use JSON." \
-            '(^|[^A-Za-z_])unserialize\(' "${src[@]}"
+        SCAN_WITHOUT="$(php_fn_decl "$shell_fns")" scan high shell-exec "A shell command or eval with a variable: avoid it, or escape every argument." \
+            "$php_call($shell_fns)"'\([^)]*\$' "${src[@]}"
+        SCAN_WITHOUT="$(php_fn_decl unserialize)" scan high unserialize "unserialize on data that may come from outside: use JSON." \
+            "${php_call}unserialize\\(" "${src[@]}"
         scan high request-echo "Request data printed as is: escape it (esc_html, esc_attr, esc_url)." \
             '(echo|print)[^;]*\$_(GET|POST|REQUEST|COOKIE|SERVER)\[' "${src[@]}"
         # Request data stored without a sanitize_ or absint wrapper on the same line.
@@ -395,12 +402,12 @@ code_wordpress() {
             while IFS=: read -r file line _; do
                 printf 'medium\trequest-stored\t%s:%s\t%s\n' "$file" "$line" "Request data stored as is: sanitize it first (sanitize_text_field, absint)."
             done
-        scan medium extract "extract() makes variables from data: read the keys you need." \
-            '(^|[^A-Za-z_>:])extract\(' "${src[@]}"
+        SCAN_WITHOUT="$(php_fn_decl extract)" scan medium extract "extract() makes variables from data: read the keys you need." \
+            "${php_call}extract\\(" "${src[@]}"
         scan medium sslverify-off "TLS verification turned off: keep sslverify on." \
             "[\"']sslverify[\"']\\s*=>\\s*false" "${src[@]}"
-        scan low weak-hash "A weak hash: wp_hash_password for passwords, hash('sha256', …) otherwise." \
-            '(^|[^A-Za-z_>:])(md5|sha1)\(' "${src[@]}"
+        SCAN_WITHOUT="$(php_fn_decl 'md5|sha1')" scan low weak-hash "A weak hash: wp_hash_password for passwords, hash('sha256', …) otherwise." \
+            "$php_call(md5|sha1)\\(" "${src[@]}"
     )
 }
 
@@ -440,12 +447,12 @@ code_craftcms() {
     report < <(
         scan high sql-raw "Raw SQL built from a variable: pass values as parameters." \
             '(createCommand|->where|->andWhere|->orWhere)\(\s*("[^"]*\$|[^,)]*\.\s*\$)' "${src[@]}"
-        scan high shell-exec "A shell command or eval with a variable: avoid it, or escape every argument." \
-            '(^|[^A-Za-z_>:])(eval|exec|shell_exec|system|passthru|proc_open|popen)\([^)]*\$' "${src[@]}"
-        scan high unserialize "unserialize on data that may come from outside: use JSON." \
-            '(^|[^A-Za-z_])unserialize\(' "${src[@]}"
-        scan low weak-hash "A weak hash: Craft::\$app->security for passwords, hash('sha256', …) otherwise." \
-            '(^|[^A-Za-z_>:])(md5|sha1)\(' "${src[@]}"
+        SCAN_WITHOUT="$(php_fn_decl "$shell_fns")" scan high shell-exec "A shell command or eval with a variable: avoid it, or escape every argument." \
+            "$php_call($shell_fns)"'\([^)]*\$' "${src[@]}"
+        SCAN_WITHOUT="$(php_fn_decl unserialize)" scan high unserialize "unserialize on data that may come from outside: use JSON." \
+            "${php_call}unserialize\\(" "${src[@]}"
+        SCAN_WITHOUT="$(php_fn_decl 'md5|sha1')" scan low weak-hash "A weak hash: Craft::\$app->security for passwords, hash('sha256', …) otherwise." \
+            "$php_call(md5|sha1)\\(" "${src[@]}"
     )
     # Twig: output marked safe with |raw.
     if [ -d templates ]; then
