@@ -2,6 +2,7 @@
 # just logs, DDEV profile: follow the app's log (see app_log_command in scripts/lib/ddev.sh).
 # What follows the log in the container runs in its own process group there, so stopping this
 # recipe stops it too, with or without a terminal (Ctrl-C, or SIGINT or SIGTERM from a program).
+# Stopping it that way is a normal end: exit 0, without DDEV's "Failed to execute command" line.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
@@ -23,13 +24,17 @@ stop_logs() {
     [ -z "$pid" ] || kill "$pid" 2>/dev/null || true
     wait 2>/dev/null || true
 }
-trap 'stop_logs; exit 130' INT
-trap 'stop_logs; exit 143' TERM
+trap 'stop_logs; exit 0' INT TERM
 trap 'stop_logs' EXIT
 
-# In the background, so a signal reaches this script's trap even while the log is followed.
-bash -c "$wrapped" <&0 &
+# In the background, so a signal reaches this script's trap even while the log is followed. With no
+# input, so DDEV never takes over the terminal: Ctrl-C then reaches this script, not the container,
+# where the follower runs in a session of its own and would never see it.
+# DDEV's failure line for a follower stopped by a signal (exit 130 or 143) is left out; any other
+# failure keeps its error.
+bash -c "$wrapped" </dev/null 2> >(grep --line-buffered -vE 'Failed to execute command .*exit status (130|143)' >&2) &
 pid=$!
 status=0
 wait "$pid" || status=$?
+case "$status" in 130|143) exit 0 ;; esac
 exit "$status"

@@ -13,6 +13,14 @@ require_project
 run_hook security before "$@"
 
 failing=0
+failed_in=""
+current_part=""
+
+# fail_in <what>: count one thing to fix, and name where it came from in the closing line.
+fail_in() {
+    failing=$((failing + 1))
+    case ", $failed_in, " in *", $1, "*) ;; *) failed_in="${failed_in:+$failed_in, }$1" ;; esac
+}
 accepted=0
 writing_baseline=""
 updating=""
@@ -141,9 +149,9 @@ finding() {
     printf '%-7s [%s] %s  %s\n' "$severity" "$rule" "$where" "$advice"
     [ -n "$writing_baseline" ] && return 0
     # A committed secret fails even in just check: only the pattern findings are report-only.
-    if [ "${5:-}" = "secret" ]; then failing=$((failing + 1)); return 0; fi
+    if [ "${5:-}" = "secret" ]; then fail_in "$current_part"; return 0; fi
     [ "${SECURITY_REPORT_ONLY:-}" = "1" ] && return 0
-    case "$severity" in high|medium) failing=$((failing + 1)) ;; esac
+    case "$severity" in high|medium) fail_in "$current_part" ;; esac
 }
 
 # The baseline's key: the file, the rule and a SHA-256 of the line's text with the spaces around
@@ -201,7 +209,7 @@ severity_counts() {
 deps_composer() {
     local json rows count abandoned
     if [ -n "$details" ]; then
-        ddev exec composer audit --no-interaction </dev/null || failing=$((failing + 1))
+        ddev exec composer audit --no-interaction </dev/null || fail_in "composer audit"
         return 0
     fi
     # ddev exec, not ddev composer: DDEV wraps a failing composer's whole output in its own error.
@@ -209,7 +217,7 @@ deps_composer() {
     if ! printf '%s' "$json" | grep -q '"advisories"'; then
         echo "composer audit didn't run:" >&2
         ddev exec composer audit --no-interaction </dev/null >&2 || true
-        failing=$((failing + 1))
+        fail_in "composer audit"
         return 0
     fi
     # Each advisory: severity, package, CVE (or the advisory id) and title, tab-separated.
@@ -231,7 +239,7 @@ deps_composer() {
         echo "composer audit: $(plural "$count" advisory advisories) ($(printf '%s\n' "$rows" | cut -f1 | severity_counts))."
         printf '%s\n' "$rows" | awk -F'\t' 'BEGIN { split("critical high medium low unknown", o, " "); for (i in o) rank[o[i]] = i }
             { printf "%d\t  %-9s %s  %s  %.80s\n", rank[$1], $1, $2, $3, $4 }' | sort -n -s -k1,1 | cut -f2-
-        failing=$((failing + 1))
+        fail_in "composer audit"
     fi
     [ "$abandoned" -eq 0 ] || echo "composer audit: $(plural "$abandoned" "abandoned package" "abandoned packages"), reported only (composer audit lists them)."
     return 0
@@ -242,7 +250,7 @@ deps_front() {
     pm=$(front_manager)
     if [ -n "$details" ] || [ "$pm" = yarn ]; then
         # Yarn's report has no summary to read: its own output, once.
-        run_front audit </dev/null || failing=$((failing + 1))
+        run_front audit </dev/null || fail_in "$pm audit"
         return 0
     fi
     json=$(ddev exec "$pm audit --json 2>/dev/null || true" </dev/null || true)
@@ -252,7 +260,7 @@ deps_front() {
     if ! printf '%s' "$json" | grep -q '"metadata"'; then
         echo "$pm audit didn't run:" >&2
         run_front audit </dev/null >&2 || true
-        failing=$((failing + 1))
+        fail_in "$pm audit"
         return 0
     fi
     if [ -z "$counts" ]; then
@@ -272,7 +280,7 @@ deps_front() {
     else
         echo "  just security deps --details lists them."
     fi
-    failing=$((failing + 1))
+    fail_in "$pm audit"
 }
 
 deps() {
@@ -503,7 +511,7 @@ secrets() {
         if [ "$status" -ne 0 ]; then
             echo "SECRETS_COMMAND failed (exit $status): see its report above." >&2
             secrets_found=$((secrets_found + 1))
-            failing=$((failing + 1))
+            fail_in SECRETS_COMMAND
         fi
     fi
     return 0
@@ -512,11 +520,12 @@ secrets() {
 covered() {
     case "$(project_type)" in laravel|wordpress|craftcms) return 0 ;; esac
     echo "just security $1 has no section for DDEV project type \"$(project_type)\": add one to scripts/security." >&2
-    failing=$((failing + 1))
+    fail_in "$1 (not covered)"
     return 1
 }
 
 run() {
+    current_part="$1"
     case "$1" in
         deps)    echo "== deps"; deps ;;
         code)    covered code && { echo "== code"; "code_$(project_type)"; } ;;
@@ -578,7 +587,7 @@ fi
 
 # security.local runs only when the checks passed; security.always runs either way.
 if [ "$failing" -gt 0 ]; then
-    echo "$failing to fix." >&2
+    echo "$failing to fix: $failed_in." >&2
     exit 1
 fi
 run_hook security after "$@"

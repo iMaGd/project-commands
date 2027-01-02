@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.12.1 (draft)
+
+Polish from the adopting project's retest, approved by the owner's reviewer.
+
+- `check`: the spec says a setup step before the checks (the `check.before` hook) is a gate: when it fails, no check runs.
+- DDEV profile: stopping `just logs` with Ctrl-C, SIGINT or SIGTERM exits 0 without DDEV's "Failed to execute command" line, which showed the internal command. Other failures keep their error.
+- DDEV profile fix: in a terminal, Ctrl-C didn't stop `just logs` in 0.12.0. DDEV took over the terminal and sent the key into the container, where the follower runs in a session of its own. `logs` now gives DDEV no input, as `dev` does.
+- DDEV profile: `just security`'s closing line names what failed: `2 to fix: composer audit, secrets`.
+
 ## 0.12.0 (draft)
 
 Fixes and gaps found by the first project adopting the DDEV profile, approved by the owner's reviewer.

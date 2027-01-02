@@ -1,6 +1,6 @@
 # DDEV profile
 
-Follows project-commands v0.12.0.
+Follows project-commands v0.12.1.
 
 Scripts for projects that run locally in [DDEV](https://ddev.readthedocs.io). The recipe names and their meanings are the ones in [SPEC.md](../../SPEC.md); only what runs underneath is filled in.
 
@@ -89,6 +89,7 @@ When the DDEV project lives in a subfolder (with other tools at the repository r
 - **`just reset` and `just db import` stop the DDEV daemons first,** Horizon after `horizon:terminate`, and start them again when the recipe ends, passed or failed: PostgreSQL won't replace a database that a worker holds a session on.
 - **`just reset` and `just db import` take a DDEV snapshot first,** so `ddev snapshot restore` brings the database back. The snapshot covers the database only: not Redis, and not files in object storage. Both ask by typed name: `reset` and `import`, or `CONFIRM=reset` and `CONFIRM=import` without a terminal.
 - **`just reset` refuses to run unless the app is set to local** (`APP_ENV=local` for Laravel).
+- **Stopping `just logs` is a normal end:** Ctrl-C, SIGINT or SIGTERM exits 0, without DDEV's "Failed to execute command" line. Other failures keep their error.
 - **`just dev` and `just logs` leave nothing running,** on the host or in the container, after Ctrl-C, SIGINT or SIGTERM (with or without a terminal), or after one watcher stops. What they run in the container gets its own process group there, which is stopped as a whole.
 - **`just dev` never starts the `store` part by default.** A platform's dev session can change the app's remote settings (its URLs, for example), so it runs only when named: `just dev store`, or in `DEV_PARTS`.
 - **A worker never runs twice.** `just dev queue` and `just dev schedule` are refused when the same worker already runs as a DDEV daemon (`web_extra_daemons`).
@@ -215,7 +216,7 @@ The storage link is relative when `symfony/filesystem` is installed, and absolut
 ## Security findings
 
 - **Each finding is one line:** severity, rule id, file and line, what to do.
-- **High and medium findings fail `just security`.** Low ones are reported only.
+- **High and medium findings fail `just security`.** Low ones are reported only. The closing line names where the failures came from: `2 to fix: composer audit, secrets`.
 - **In `just check` the pattern scans report only:** findings from `code` and `config` are printed but never fail `check`. Committed secrets (`secrets`, and keys `config` finds such as `app-key-example`) and the dependency audit (`deps`) still do. Run `just security` to check strictly.
 - **A line accepted on purpose** carries a comment with `security-ok:` and the reason, and is skipped: `md5($id); // security-ok: cache key only`. A marker with no reason after it doesn't count. A project that already uses another marker lists it in `SECURITY_OK_MARKERS`. A marker accepts every finding on its line, whatever the reason says: keep such lines short.
 - **Order:** the findings, then `security.local` only when the checks passed, then the verdict line. `security.always` runs either way.

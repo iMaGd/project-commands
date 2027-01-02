@@ -1,6 +1,6 @@
 # Project commands
 
-Version 0.12.0 (draft)
+Version 0.12.1 (draft)
 
 Every project names its [`just`](https://just.systems) recipes the same way, whatever runs underneath, so anyone moving between projects types the same words.
 
@@ -94,7 +94,7 @@ In a project with no services to run (a package manager alone), `start` runs the
 
 - **`start` and `stop` cover every local service the project needs,** a separate test stack included. `stop` says what it leaves running on purpose (shared services, other projects).
 - **`restart` says whether it rebuilds** services whose build definition changed, or only restarts them.
-- **`check` runs every step, even after one fails,** then prints a summary of what passed and what failed, and fails when any step did. A project's own checks are a step like the others.
+- **`check` runs every step, even after one fails,** then prints a summary of what passed and what failed, and fails when any step did. A project's own checks are a step like the others. A setup step that runs before the checks (a profile's `check.before` hook) is a gate: when it fails, no check runs.
 - **`test` checks that what it needs is running,** a test database included, and fails with a clear message when something is missing.
 - **Paths for `format` and `lint`** are relative to the repository root. `format` makes sure the running environment sees what it wrote. Hooks get the paths and may ignore them. With paths, `lint` still runs the whole-project checks its hooks add.
 - **Scripts a framework ships** (a package manager's `setup` or `dev` script) stay where they are. A recipe may call one from inside its script when it does the same job, but never both that script and the recipe's own steps for the same job.
