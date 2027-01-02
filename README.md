@@ -158,7 +158,7 @@ A profile fills in the scripts for one local stack. The recipe names never chang
 - **`just release` needs a tag.** A project that builds from its working tree today adds `just release tag` first, and uses `just release check` until then.
 - **Several apps in one repository** are listed in settings (`APPS`, `PACKAGES`); bare recipes cover them all and `--only <name>` picks one.
 - **Delete the scripts of recipes you removed,** after each copy of the template or a profile: copying brings them back. A profile's `just doctor` lists the scripts no recipe calls.
-- **Say which version you follow** in the comment at the top of your justfile: `# Follows project-commands v0.14.0`.
+- **Say which version you follow** in the comment at the top of your justfile: `# Follows project-commands v0.15.0`.
 - **Point your agents at it.** Add a line to your `AGENTS.md` or `CLAUDE.md` linking to the version of `SPEC.md` you follow.
 - **Keep it out of production.** The justfile and `scripts/` are development tools: leave them out of your deploy package. `export-ignore` in `.gitattributes` covers `git archive` only. Check how your package is built (`tar --exclude`, rsync filters, a Dockerfile's `.dockerignore`) and leave them out there.
 

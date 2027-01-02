@@ -10,7 +10,8 @@
 #   tool_env <env> [group]    The tool's own name for a spec environment: TOOL_ENV_<GROUP>_<ENV>
 #                             for a group that sets any of its own, else TOOL_ENV_<ENV>. "-"
 #                             prints nothing: the tool's own default environment, on purpose.
-#   edge_target_env <target>  The environment an edge target follows (EDGE_TARGETS name:env).
+#   edge_target_env <target>  The environment an edge target follows (EDGE_TARGETS name:env);
+#                             refuses a name EDGE_TARGETS doesn't list, once it is set.
 #   check_infra_target <t>    Refuse an infra target settings don't list or with no module folder.
 #   settings_host_values      Print the settings whose value looks like an IP address or host name.
 
@@ -88,22 +89,35 @@ tool_env() {
 }
 
 # edge_target_env <target>: prints the environment an edge target follows, for its confirmation
-# and privacy rules. An environment follows itself. An EDGE_TARGETS entry name:env (test-worker:prod)
-# follows env; a bare name prints nothing and asks like prod. A target not listed refuses.
+# and privacy rules. With EDGE_TARGETS empty, an environment follows itself and any other name
+# refuses. Once EDGE_TARGETS is set it lists every edge target, environments included: a name it
+# doesn't list refuses before any TOOL_ENV lookup. An entry name:env (test-worker:prod) follows env;
+# a bare name that isn't an environment prints nothing and asks like prod.
 edge_target_env() {
-    local entry name env
-    case "$1" in stage|preprod|prod) printf '%s\n' "$1"; return 0 ;; esac
-    for entry in ${EDGE_TARGETS:-}; do
+    local entry name env names=""
+    if [ -z "${EDGE_TARGETS:-}" ]; then
+        case "$1" in stage|preprod|prod) printf '%s\n' "$1"; return 0 ;; esac
+        echo "Unknown edge target \"$1\": list it in EDGE_TARGETS in scripts/settings.env. Nothing changed." >&2
+        exit 1
+    fi
+    for entry in $EDGE_TARGETS; do
         name="${entry%%:*}"
+        names="${names:+$names, }$name"
         [ "$name" = "$1" ] || continue
-        [ "$entry" != "$name" ] || return 0
-        env="${entry#*:}"
+        env=""
+        [ "$entry" = "$name" ] || env="${entry#*:}"
+        case "$name" in
+            stage|preprod|prod)
+                [ -z "$env" ] || [ "$env" = "$name" ] || { echo "EDGE_TARGETS: $entry maps an environment to another one. Nothing changed." >&2; exit 1; }
+                env="$name" ;;
+        esac
         case "$env" in
+            "") return 0 ;;
             stage|preprod|prod) printf '%s\n' "$env"; return 0 ;;
             *) echo "EDGE_TARGETS: $entry names \"$env\", not stage, preprod or prod. Nothing changed." >&2; exit 1 ;;
         esac
     done
-    echo "Unknown edge target \"$1\": list it in EDGE_TARGETS in scripts/settings.env. Nothing changed." >&2
+    echo "No edge on $1: EDGE_TARGETS lists $names. Nothing changed." >&2
     exit 1
 }
 

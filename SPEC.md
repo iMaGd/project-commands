@@ -1,6 +1,6 @@
 # Project commands
 
-Version 0.14.0 (draft)
+Version 0.15.0 (draft)
 
 Every project names its [`just`](https://just.systems) recipes the same way, whatever runs underneath, so anyone moving between projects types the same words.
 
@@ -282,7 +282,7 @@ The `edge` group deploys what runs in front of the app: CDN settings, edge funct
 | `just edge <env> logs` | Follow the edge logs | Never |
 | `just edge <env> status` | Read-only checks: what's live, certificates, cache rules | Never |
 
-- **Targets may be zones as well as environments:** free names listed in settings, which ask like `prod`. A listed target may name the environment it belongs to (`test-worker:prod`); it then follows that environment's confirmation and privacy rules.
+- **Targets may be zones as well as environments:** free names listed in settings, which ask like `prod`. A listed target may name the environment it belongs to (`test-worker:prod`); it then follows that environment's confirmation and privacy rules. Once the list is set it names every edge target, environments included, and `just edge` refuses any other name, before it looks up a tool mapping.
 - **One provider per environment is the norm.** A project with several edge parts names them in settings and picks one with `--only <name>`.
 - **`just deploy <env>` may run the edge step** when the project's settings say so; `just edge` is for changing the edge on its own.
 - **The edge always names its environment.** A bare provider deploy that defaults to production is the mistake this group exists to prevent.

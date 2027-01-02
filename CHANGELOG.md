@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.0 (draft)
+
+### Changed
+
+- `EDGE_TARGETS`, when set, is now the full list of edge targets, environments included; a project that listed only zones adds its environments. `just edge <name>` refuses a name it doesn't list before any tool mapping lookup: `No edge on stage: EDGE_TARGETS lists prod, test-worker.` An empty `EDGE_TARGETS` keeps every environment as before. An entry that maps an environment to another one (`prod:stage`) refuses.
+
 ## 0.14.0 (draft)
 
 Fixes from the second adopting project's retest of 0.13.0, approved by the owner's reviewer.
