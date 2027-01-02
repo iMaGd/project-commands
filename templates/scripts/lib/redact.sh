@@ -6,7 +6,8 @@
 #   source "$(dirname "$0")/lib/redact.sh"
 #   remote_status "$env" | redact_for "$env"
 #
-#   redact_for <env>   Redact when <env> is prod and PROD_PRIVATE is yes; pass through otherwise.
+#   redact_for <env>   Redact when <env> is prod, or an edge target listed as name:prod in
+#                      EDGE_TARGETS, and PROD_PRIVATE is yes; pass through otherwise.
 #   redact             Always redact.
 #
 # It replaces emails with [email], IPv4 and IPv6 addresses with [ip], and account ids (12-digit
@@ -59,5 +60,10 @@ redact() {
 }
 
 redact_for() {
-    if [ "$1" = "prod" ] && [ "${PROD_PRIVATE:-}" = "yes" ]; then redact; else cat; fi
+    local env="$1" entry
+    # An edge target listed as name:prod in EDGE_TARGETS follows prod.
+    for entry in ${EDGE_TARGETS:-}; do
+        [ "${entry%%:*}" = "$1" ] && [ "$entry" != "${entry%%:*}" ] && env="${entry#*:}"
+    done
+    if [ "$env" = "prod" ] && [ "${PROD_PRIVATE:-}" = "yes" ]; then redact; else cat; fi
 }

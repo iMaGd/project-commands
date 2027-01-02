@@ -8,8 +8,9 @@
 # both. Then it offers:
 #
 #   tool_env <env> [group]    The tool's own name for a spec environment: TOOL_ENV_<GROUP>_<ENV>
-#                             when set, else TOOL_ENV_<ENV>. "-" prints nothing: the tool's own
-#                             default environment, asked for on purpose.
+#                             for a group that sets any of its own, else TOOL_ENV_<ENV>. "-"
+#                             prints nothing: the tool's own default environment, on purpose.
+#   edge_target_env <target>  The environment an edge target follows (EDGE_TARGETS name:env).
 #   check_infra_target <t>    Refuse an infra target settings don't list or with no module folder.
 #   settings_host_values      Print the settings whose value looks like an IP address or host name.
 
@@ -49,8 +50,10 @@ settings_key() {
     printf '%s' "$1" | tr 'a-z-' 'A-Z_'
 }
 
-# tool_env <env> [group]: prints the tool's own name for that environment. TOOL_ENV_<GROUP>_<ENV>
-# (TOOL_ENV_EDGE_PROD) wins over TOOL_ENV_<ENV> for that group. The value "-" means the tool's own
+# tool_env <env> [group]: prints the tool's own name for that environment. A group that sets any
+# key of its own (TOOL_ENV_EDGE_STAGE, TOOL_ENV_EDGE_PROD) reads only its own keys: a missing one
+# refuses, since TOOL_ENV_<ENV> holds another tool's names. A group with no keys of its own reads
+# TOOL_ENV_<ENV>. The value "-" means the tool's own
 # default environment (a command line run with no --env) and prints nothing, so pass the flag only
 # when there is a name:
 #
@@ -60,18 +63,48 @@ settings_key() {
 # A missing or empty mapping refuses: never fall back to the tool's default by accident, since for
 # some tools it is production.
 tool_env() {
-    local key group_key="" value
+    local key group_key="" own="" e value
     key="TOOL_ENV_$(settings_key "$1")"
-    [ -z "${2:-}" ] || group_key="TOOL_ENV_$(settings_key "$2")_$(settings_key "$1")"
-    if [ -n "$group_key" ] && [ -n "${!group_key:-}" ]; then
+    if [ -n "${2:-}" ]; then
+        group_key="TOOL_ENV_$(settings_key "$2")_$(settings_key "$1")"
+        for e in STAGE PREPROD PROD; do
+            e="TOOL_ENV_$(settings_key "$2")_$e"
+            [ -z "${!e+x}" ] || own=1
+        done
+    fi
+    if [ -n "$own" ]; then
+        if [ -z "${!group_key:-}" ]; then
+            echo "No $group_key in scripts/settings.env: the $2 group maps its own environments, so map $1 there too (- for the tool's default). Nothing changed." >&2
+            exit 1
+        fi
         value="${!group_key}"
     elif [ -n "${!key:-}" ]; then
         value="${!key}"
     else
-        echo "No ${group_key:+$group_key or }$key in scripts/settings.env: map $1 to the tool's own environment name, or to - for the tool's default. Nothing changed." >&2
+        echo "No $key in scripts/settings.env: map $1 to the tool's own environment name, or to - for the tool's default. Nothing changed." >&2
         exit 1
     fi
     [ "$value" = "-" ] || printf '%s\n' "$value"
+}
+
+# edge_target_env <target>: prints the environment an edge target follows, for its confirmation
+# and privacy rules. An environment follows itself. An EDGE_TARGETS entry name:env (test-worker:prod)
+# follows env; a bare name prints nothing and asks like prod. A target not listed refuses.
+edge_target_env() {
+    local entry name env
+    case "$1" in stage|preprod|prod) printf '%s\n' "$1"; return 0 ;; esac
+    for entry in ${EDGE_TARGETS:-}; do
+        name="${entry%%:*}"
+        [ "$name" = "$1" ] || continue
+        [ "$entry" != "$name" ] || return 0
+        env="${entry#*:}"
+        case "$env" in
+            stage|preprod|prod) printf '%s\n' "$env"; return 0 ;;
+            *) echo "EDGE_TARGETS: $entry names \"$env\", not stage, preprod or prod. Nothing changed." >&2; exit 1 ;;
+        esac
+    done
+    echo "Unknown edge target \"$1\": list it in EDGE_TARGETS in scripts/settings.env. Nothing changed." >&2
+    exit 1
 }
 
 # check_infra_target <target>: the target must be an environment in ENVIRONMENTS or a free name in

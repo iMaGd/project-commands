@@ -2,9 +2,12 @@
 # just deploy <env>: start the project's protected GitLab CI deploy job for the commit checked out,
 # then follow it. The deploy itself runs in CI; this script only starts it.
 #
-# Settings (scripts/settings.env): the CI job that deploys each environment, for example
+# Settings (scripts/settings.env): the CI job that deploys each environment, and the jobs that must
+# have passed first, by name, for example
 #   DEPLOY_JOB_STAGE=deploy-stage
 #   DEPLOY_JOB_PROD=deploy-prod
+#   REQUIRED_JOBS=lint test
+# REQUIRED_JOBS matters: a pipeline whose checks were left out or replaced still passes otherwise.
 # The token comes from the environment: GITLAB_TOKEN, never settings.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -19,6 +22,7 @@ case " ${ENVIRONMENTS:-} " in *" $env "*) ;; *) echo "This project doesn't use $
 job_key="DEPLOY_JOB_$(settings_key "$env")"
 job_name="${!job_key:-}"
 [ -n "$job_name" ] || { echo "No $job_key in scripts/settings.env: name the CI job that deploys $env. Nothing changed." >&2; exit 1; }
+[ -n "${REQUIRED_JOBS:-}" ] || { echo "No REQUIRED_JOBS in scripts/settings.env: name the CI jobs that must pass before a deploy. Nothing changed." >&2; exit 1; }
 
 gitlab_require
 
@@ -36,10 +40,12 @@ if [ -n "$(git status --porcelain)" ]; then
     exit 1
 fi
 
-pipeline=$(gitlab_pipeline "$head")
+pipeline=$(gitlab_pipeline "$head" "${branch#origin/}")
 echo "Commit:   $(git log -1 --format='%h %s' HEAD)"
 echo "Pipeline: $(gitlab_web_url pipelines "$pipeline")"
 gitlab_wait_earlier "$pipeline"
+# shellcheck disable=SC2086 # a list of job names
+gitlab_require_jobs "$pipeline" $REQUIRED_JOBS
 job=$(gitlab_job "$pipeline" "$job_name")
 
 if [ "$env" = "prod" ]; then

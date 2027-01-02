@@ -1,6 +1,6 @@
 # DDEV profile
 
-Follows project-commands v0.13.0.
+Follows project-commands v0.14.0.
 
 Scripts for projects that run locally in [DDEV](https://ddev.readthedocs.io). The recipe names and their meanings are the ones in [SPEC.md](../../SPEC.md); only what runs underneath is filled in.
 
@@ -12,7 +12,7 @@ Scripts for projects that run locally in [DDEV](https://ddev.readthedocs.io). Th
 - For `just dev front`: the dev server's port exposed in `.ddev/config.yaml` (`web_extra_exposed_ports`), or the browser can't reach it. Without one, `just dev` leaves `front` out of its default parts and says how to expose it; `just dev front` starts it with a warning
 - For the `store` part: the platform's command line installed on the host and signed in
 
-`just doctor` checks these. It also reports DDEV services and daemons that aren't running, the Mutagen sync status, services `.env` names that the project doesn't have, SSH keys Composer needs and whether each private repository answers to them (without prompting or writing `known_hosts`), the host's Node version (`HOST_NODE_VERSION`) and tools (`HOST_TOOLS`), several front-end lock files, and repositories added by `composer.local.json`. It notes a repository with no git remote, and `gitleaks` on the machine while `SECRETS_COMMAND` is empty.
+`just doctor` checks these. It also reports DDEV services and daemons that aren't running, the Mutagen sync status, services `.env` names that the project doesn't have, SSH keys Composer needs and whether each private repository answers to them (without prompting or writing `known_hosts`), the host's Node version (`HOST_NODE_VERSION`) and tools (`HOST_TOOLS`), several front-end lock files, and repositories added by `composer.local.json`. It notes a repository with no git remote, scripts in `scripts/` that no recipe in the justfile calls (copying the profile again brings back the scripts of removed recipes: delete them), and `gitleaks` on the machine while `SECRETS_COMMAND` is empty.
 
 ## Adopting it
 

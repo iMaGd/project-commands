@@ -2,15 +2,26 @@
 # Start a protected GitLab CI deploy from the laptop (SPEC.md, "Deploy recipes", "Through CI").
 # Source it from a script in scripts/, then:
 #
-#   gitlab_pipeline <sha>            Print the newest pipeline id for that commit; refuse when none.
+#   gitlab_pipeline <sha> [ref]      Print the newest pipeline id for that commit, on that branch
+#                                    or tag when given (never a tag's or merge request's pipeline
+#                                    for a branch deploy); refuse when none.
+#   gitlab_jobs <pipeline>           Print each job, the newest try of each, one per line:
+#                                    id, name, stage, status, allow_failure, tab-separated.
 #   gitlab_wait_earlier <pipeline>   Wait while jobs run, then refuse unless every job that ran
 #                                    passed (jobs allowed to fail don't count). Manual jobs and
-#                                    later stages that haven't started are left alone.
+#                                    later stages that haven't started are left alone. It can't
+#                                    tell that a check is missing: use gitlab_require_jobs too.
+#   gitlab_require_jobs <pipeline> <name…>  Refuse unless each named job exists and passed.
+#   gitlab_refuse_jobs <pipeline> <name…>   Refuse when any named job ran (a job that skips
+#                                    the checks, for example).
 #   gitlab_job <pipeline> <name>     Print the id of the job with that name; refuse when none.
 #   gitlab_play <job>                Start a manual job.
 #   gitlab_follow <job>              Print the job's log as it grows, until it ends; fail unless
 #                                    it passed. Ctrl-C stops following, never the job.
 #   gitlab_web_url <pipeline|job> <id>  Print the page for a pipeline or a job.
+#   gitlab_deployments <environment> [n]  Read-only: the last n (10) deployments to that GitLab
+#                                    environment, newest first: id, status, commit, ref, time.
+#                                    For just deploy <env> releases.
 #
 # The token is a secret: GITLAB_TOKEN from the environment or a credential store, never from
 # settings. It needs the api scope, and the person needs the right to run the protected job.
@@ -67,9 +78,11 @@ gitlab_api() {
 }
 
 gitlab_pipeline() {
-    local id
-    id=$(gitlab_api GET "/pipelines?sha=$1&order_by=id&sort=desc&per_page=1" | jq -r '.[0].id // empty') || exit 1
-    [ -n "$id" ] || { echo "No pipeline for ${1:0:12}: push it and let CI start one. Nothing changed." >&2; exit 1; }
+    local id ref="" out
+    [ -z "${2:-}" ] || ref="&ref=$(printf '%s' "$2" | jq -sRr @uri)"
+    out=$(gitlab_api GET "/pipelines?sha=$1$ref&order_by=id&sort=desc&per_page=1") || exit 1
+    id=$(printf '%s' "$out" | jq -r '.[0].id // empty')
+    [ -n "$id" ] || { echo "No pipeline for ${1:0:12}${2:+ on $2}: push it and let CI start one. Nothing changed." >&2; exit 1; }
     printf '%s\n' "$id"
 }
 
@@ -98,6 +111,37 @@ gitlab_wait_earlier() {
     if [ -n "$bad" ]; then
         echo "Pipeline $pipeline has jobs that didn't pass. Nothing changed:" >&2
         printf '%s\n' "$bad" >&2
+        exit 1
+    fi
+}
+
+gitlab_require_jobs() {
+    local pipeline="$1" jobs name rows missing=""
+    shift
+    jobs=$(gitlab_jobs "$pipeline")
+    for name in "$@"; do
+        rows=$(printf '%s\n' "$jobs" | awk -F'\t' -v name="$name" '$2 == name { print $4 }')
+        if [ -z "$rows" ]; then
+            missing="$missing  $name: not in the pipeline"$'\n'
+        elif printf '%s\n' "$rows" | grep -qv '^success$'; then
+            missing="$missing  $name: $(printf '%s\n' "$rows" | grep -v '^success$' | head -n 1)"$'\n'
+        fi
+    done
+    if [ -n "$missing" ]; then
+        printf 'Pipeline %s lacks jobs that must pass. Nothing changed:\n%s' "$pipeline" "$missing" >&2
+        exit 1
+    fi
+}
+
+gitlab_refuse_jobs() {
+    local pipeline="$1" jobs name ran=""
+    shift
+    jobs=$(gitlab_jobs "$pipeline")
+    for name in "$@"; do
+        ran="$ran$(printf '%s\n' "$jobs" | awk -F'\t' -v name="$name" '$2 == name && $4 !~ /^(created|manual|skipped|scheduled)$/ { print "  " $2 ": " $4 }')"
+    done
+    if [ -n "$ran" ]; then
+        printf 'Pipeline %s ran jobs that rule out a deploy. Nothing changed:\n%s\n' "$pipeline" "$ran" >&2
         exit 1
     fi
 }
@@ -137,4 +181,11 @@ gitlab_follow() {
 
 gitlab_web_url() {
     printf '%s/%s/-/%s/%s\n' "$GITLAB_URL" "$GITLAB_PROJECT" "$1" "$2"
+}
+
+gitlab_deployments() {
+    local env out
+    env=$(printf '%s' "$1" | jq -sRr @uri)
+    out=$(gitlab_api GET "/deployments?environment=$env&order_by=id&sort=desc&per_page=${2:-10}") || exit 1
+    printf '%s' "$out" | jq -r '.[] | [.id, .status, (.sha // "")[0:12], .ref, (.finished_at // .created_at)] | @tsv'
 }

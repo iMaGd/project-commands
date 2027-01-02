@@ -32,6 +32,7 @@ These came from the owner's review, one by one:
 - **Names (owner's decisions, 0.11.0):** a shared local `queue` group (remote queues go through `deploy <env> run`); projects may add their own steps inside shared groups, named after the job and never reusing a shared step; `APPS` and `PACKAGES` settings, with `--only <name>`.
 - **Check and db (0.12.0, approved by the owner's reviewer):** `just check` runs every step even after one fails, then prints a summary and fails when any step did; `just db export [file]` is the local source for `db import`.
 - **Console, tool mapping and redaction (0.13.0, approved by the owner's reviewer):** `just console <command…>` runs one framework command; `TOOL_ENV_<GROUP>_<ENV>` maps a tool's environment per group and `-` means the tool's default on purpose; a private `prod` redacts every read-only output; dependency advisories keep failing `check` even when an older CI doesn't run them.
+- **Tool mapping and edge targets (0.14.0, approved by the owner's reviewer):** a group with any `TOOL_ENV_<GROUP>_*` key never falls back to `TOOL_ENV_<ENV>`; an `EDGE_TARGETS` entry may name its environment (`name:env`) and then follows that environment's rules.
 - **Minimum just version: 1.60.0.**
 
 ## Safety rules the spec carries

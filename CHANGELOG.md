@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.14.0 (draft)
+
+Fixes from the second adopting project's retest of 0.13.0, approved by the owner's reviewer.
+
+- Settings, safety: a group that maps any environment of its own (`TOOL_ENV_EDGE_PROD`) never falls back to `TOOL_ENV_<ENV>`, which holds another tool's names. A missing key for that group refuses and names it. Groups with no keys of their own still fall back.
+- Edge targets may name their environment in `EDGE_TARGETS`: `test-worker:prod` follows `prod`'s confirmation and privacy rules. New `edge_target_env <target>` in `lib/settings.sh`; `redact_for` accepts such a target. A bare name still asks like `prod`.
+- `lib/gitlab.sh`, safety: `gitlab_require_jobs <pipeline> <name…>` refuses unless each named job exists and passed, and `gitlab_refuse_jobs` refuses when a named job ran. `gitlab_wait_earlier` alone can't tell that a check was left out. The example deploy requires the jobs in its `REQUIRED_JOBS` setting.
+- `lib/gitlab.sh`: `gitlab_pipeline <sha> [ref]` picks a pipeline on that branch or tag only; the example passes the default branch, so a tag's or merge request's pipeline on the same commit is never picked. `gitlab_jobs` is documented. New read-only `gitlab_deployments <environment> [n]` for `deploy <env> releases`.
+- README: delete the scripts of removed recipes after each copy. DDEV profile: `just doctor` notes scripts no recipe calls.
+
 ## 0.13.0 (draft)
 
 Gaps found by a second project adopting the spec (a Laravel app deployed through CI, with an edge worker), approved by the owner's reviewer.

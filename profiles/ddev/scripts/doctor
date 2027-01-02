@@ -31,6 +31,18 @@ fi
 if git rev-parse --git-dir >/dev/null 2>&1 && [ -z "$(git remote)" ]; then
     note "this repository has no git remote: just pull has nothing to pull"
 fi
+# Copying a newer profile brings back the scripts of recipes the project removed. Hooks, settings
+# and lib/ have a dot or are folders, so only a bare name counts.
+if [ -f "$REPO_ROOT/justfile" ]; then
+    unused=""
+    for f in "$SCRIPTS_DIR"/*; do
+        name="${f##*/}"
+        [ -f "$f" ] && [ -x "$f" ] || continue
+        case "$name" in *.*) continue ;; esac
+        grep -qE "scripts/$name([^A-Za-z0-9_.-]|\$)" "$REPO_ROOT/justfile" || unused="$unused scripts/$name"
+    done
+    [ -z "$unused" ] || note "no recipe in the justfile calls$unused: delete them if their recipes were removed"
+fi
 if [ -z "$SECRETS_COMMAND" ] && command -v gitleaks >/dev/null; then
     note "gitleaks found: set SECRETS_COMMAND in scripts/settings.env to use it in just security secrets"
 fi

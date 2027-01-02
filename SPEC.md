@@ -1,6 +1,6 @@
 # Project commands
 
-Version 0.13.0 (draft)
+Version 0.14.0 (draft)
 
 Every project names its [`just`](https://just.systems) recipes the same way, whatever runs underneath, so anyone moving between projects types the same words.
 
@@ -63,7 +63,7 @@ A project's settings that aren't secret live in one committed file, `scripts/set
 A tool's own environment names are mapped in settings:
 
 - **The environment list stays `stage`, `preprod`, `prod`.** A tool's own names (a command line's `--env staging`, a CI environment called `production`) are mapped one line per environment, for example `TOOL_ENV_PROD=production`. CI environment names are mapped the same way (`CI_ENV_PROD=production`); without a mapping the CI environment must carry the target's name.
-- **A group whose tool names environments differently** maps them for that group alone: `TOOL_ENV_<GROUP>_<ENV>` (`TOOL_ENV_EDGE_PROD`, `TOOL_ENV_DEPLOY_STAGE`) wins over `TOOL_ENV_<ENV>` in that group's scripts.
+- **A group whose tool names environments differently** maps them for that group alone: `TOOL_ENV_<GROUP>_<ENV>` (`TOOL_ENV_EDGE_PROD`, `TOOL_ENV_DEPLOY_STAGE`) wins over `TOOL_ENV_<ENV>` in that group's scripts. Once a group maps any environment of its own, it never falls back to `TOOL_ENV_<ENV>`, which holds another tool's names: a missing key for that group refuses and names the key to add.
 - **Every environment the project uses is mapped.** A missing or empty mapping refuses; a script never falls back to the tool's default by accident, which for some tools is production.
 - **`-` maps to the tool's own default environment** (a command line run with no `--env`), asked for on purpose: `TOOL_ENV_EDGE_PROD=-`.
 - **A tool environment with no counterpart here** (a worker's `test`) isn't exposed as an environment. It maps to `stage` only if it touches no production system (database, storage, queues, accounts). Otherwise it stays in the tool's own hands, or it becomes a free `infra` target that asks like `prod`.
@@ -282,7 +282,7 @@ The `edge` group deploys what runs in front of the app: CDN settings, edge funct
 | `just edge <env> logs` | Follow the edge logs | Never |
 | `just edge <env> status` | Read-only checks: what's live, certificates, cache rules | Never |
 
-- **Targets may be zones as well as environments:** free names listed in settings, which ask like `prod`.
+- **Targets may be zones as well as environments:** free names listed in settings, which ask like `prod`. A listed target may name the environment it belongs to (`test-worker:prod`); it then follows that environment's confirmation and privacy rules.
 - **One provider per environment is the norm.** A project with several edge parts names them in settings and picks one with `--only <name>`.
 - **`just deploy <env>` may run the edge step** when the project's settings say so; `just edge` is for changing the edge on its own.
 - **The edge always names its environment.** A bare provider deploy that defaults to production is the mistake this group exists to prevent.
