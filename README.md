@@ -70,7 +70,8 @@ just pull                 pull the current branch
 just pull front           download built front-end assets
 just pull <env> db|files  download and apply an environment's data
 just fetch <env> db|files download only
-just db import <file>     import a fetched database copy
+just db export [file]     write a local database copy into dumps/
+just db import <file>     import a fetched or exported database copy
 ```
 
 **Deploy, infra and edge**
@@ -122,6 +123,8 @@ just access <account> grant [--for 1h] | revoke | lock
 just deploy <env> finish     a project's own step inside a shared group
 ```
 
+Put them in the "Project recipes" section at the end of the template's justfile: a group named after the job, with subcommands, never reusing a shared name.
+
 **Settings**
 
 ```
@@ -153,7 +156,7 @@ A profile fills in the scripts for one local stack. The recipe names never chang
 - **Scripts your framework ships** (a package manager's `setup` or `dev` script) stay. A recipe may call one when it does the same job, never alongside its own steps for that job.
 - **`just release` needs a tag.** A project that builds from its working tree today adds `just release tag` first, and uses `just release check` until then.
 - **Several apps in one repository** are listed in settings (`APPS`, `PACKAGES`); bare recipes cover them all and `--only <name>` picks one.
-- **Say which version you follow** in the comment at the top of your justfile: `# Follows project-commands v0.11.1`.
+- **Say which version you follow** in the comment at the top of your justfile: `# Follows project-commands v0.12.0`.
 - **Point your agents at it.** Add a line to your `AGENTS.md` or `CLAUDE.md` linking to the version of `SPEC.md` you follow.
 - **Keep it out of production.** The justfile and `scripts/` are development tools: leave them out of your deploy package (for example with `export-ignore` in `.gitattributes`).
 

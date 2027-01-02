@@ -13,11 +13,26 @@ laravel() {
     return 1
 }
 
+# True when .ddev/ exposes a port for the front-end dev server, so the browser can reach it.
+front_port_exposed() {
+    grep -hsqE '^[[:space:]]*web_extra_exposed_ports:' .ddev/config*.yaml
+}
+
+front_port_note() {
+    echo "No web_extra_exposed_ports in .ddev/config.yaml, so the browser can't reach the front-end dev server." >&2
+    echo "Expose its port there (see just doctor), then run just restart." >&2
+}
+
 # Every local part that applies, when neither the command nor DEV_PARTS names any. The store part
-# is never a default: a platform's dev session can change the app's remote settings.
+# is never a default: a platform's dev session can change the app's remote settings. front is left
+# out when no port is exposed for it.
 default_parts() {
     local parts=()
-    has_front && parts+=(front)
+    if has_front; then
+        if front_port_exposed; then parts+=(front)
+        else front_port_note; echo "Leaving front out: just dev front starts it anyway." >&2
+        fi
+    fi
     [ "$(project_type)" = "laravel" ] && ! has_queue_daemon && parts+=(queue)
     parts+=(logs)
     echo "${parts[*]}"
@@ -27,20 +42,11 @@ labels=()
 commands=()
 run_dir="/tmp/just-dev/$$"
 
-# watch <label> <command>. A command that runs in the container (ddev exec, ddev artisan) starts
-# in its own process group there, and saves the group's id under $run_dir, so stop_all can end
-# it: stopping ddev exec on the host leaves the container's process running.
+# watch <label> <command>. What runs in the container gets its own process group there (see
+# in_own_group), so stop_all can end it.
 watch() {
-    local label="$1" cmd="$2" inner=""
-    case "$cmd" in
-        "ddev exec "*)    inner="${cmd#ddev exec }" ;;
-        "ddev artisan "*) inner="php artisan ${cmd#ddev artisan }" ;;
-    esac
-    if [ -n "$inner" ]; then
-        cmd="ddev exec \"mkdir -p $run_dir && setsid -w bash -c 'echo \\\$\\\$ > $run_dir/$label; exec $inner'\""
-    fi
-    labels+=("$label")
-    commands+=("$cmd")
+    labels+=("$1")
+    commands+=("$(in_own_group "$run_dir" "$1" "$2")")
 }
 
 # Turn one part into its watchers. Returns non-zero, with a message, when the part can't run.
@@ -49,6 +55,7 @@ add_part() {
     case "$1" in
         front)
             has_front || { echo "Part \"front\" needs a package.json with a lock file." >&2; return 1; }
+            front_port_exposed || { front_port_note; echo "Starting front anyway, as asked." >&2; }
             read -r -a scripts <<< "$FRONT_SCRIPTS"
             for script in "${scripts[@]}"; do
                 if [ "${#scripts[@]}" -eq 1 ]; then watch front "$(front_cmd run "$script")"
@@ -119,8 +126,10 @@ for i in "${!commands[@]}"; do
     pids+=("$!")
 done
 
+# Signals are ignored while it runs, so a second SIGINT or SIGTERM can't cut it short.
 stop_all() {
-    ddev exec "for f in $run_dir/*; do [ -f \"\$f\" ] && kill -TERM -- -\"\$(cat \"\$f\")\" 2>/dev/null || true; done; rm -rf $run_dir; true" >/dev/null 2>&1 || true
+    trap '' INT TERM
+    stop_groups "$run_dir"
     for pid in "${pids[@]}"; do kill -- "-$pid" 2>/dev/null || true; done
     wait 2>/dev/null || true
 }

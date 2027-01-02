@@ -40,6 +40,7 @@ source "$SCRIPTS_DIR/lib/settings.sh"
 : "${CRAFT_SITE_NAME:=Local site}"
 : "${RELEASE_COMMAND:=}"
 : "${SECURITY_BASELINE:=}"
+: "${SECRETS_COMMAND:=}"
 : "${RELEASE_DIR:=releases}"
 : "${RELEASE_SOURCES:=}"
 : "${APPS:=}"
@@ -601,6 +602,18 @@ migrations_table_exists() {
     esac
 }
 
+# ddev_error <output>: a failed DDEV command's error in a few plain lines, without the usage page
+# and container commands DDEV adds: the database's own errors when there are any, else DDEV's
+# "Error:" line up to its container command, else the last line.
+ddev_error() {
+    local plain lines
+    plain=$(printf '%s\n' "$1" | sed -E 's/\x1b\[[0-9;]*m//g')
+    lines=$(printf '%s\n' "$plain" | sed -E 's/^stderr: //' | grep -E '^(ERROR|FATAL|psql: error|mysql: |ERROR [0-9])' | awk '!seen[$0]++' | head -n 3)
+    [ -n "$lines" ] || lines=$(printf '%s\n' "$plain" | grep -E '^Error:' | sed -E 's/: composeCmd failed.*//' | head -n 1)
+    [ -n "$lines" ] || lines=$(printf '%s\n' "$plain" | grep . | tail -n 1)
+    printf '%s\n' "$lines"
+}
+
 # Stop the DDEV daemons: Horizon after horizon:terminate, the rest by name. start_daemons undoes it.
 stop_daemons() {
     local name cmd
@@ -659,6 +672,24 @@ app_log_command() {
     else
         echo "ddev logs --follow --tail 20"
     fi
+}
+
+# in_own_group <run_dir> <name> <command>: the command, changed so what it starts in the container
+# (ddev exec, ddev artisan) runs in its own process group there, with the group's id saved as
+# <run_dir>/<name>. Other commands come back unchanged. stop_groups <run_dir> ends those groups:
+# stopping ddev exec on the host leaves the container's processes running.
+in_own_group() {
+    local run_dir="$1" name="$2" cmd="$3" inner=""
+    case "$cmd" in
+        "ddev exec "*)    inner="${cmd#ddev exec }" ;;
+        "ddev artisan "*) inner="php artisan ${cmd#ddev artisan }" ;;
+    esac
+    if [ -z "$inner" ]; then echo "$cmd"; return 0; fi
+    echo "ddev exec \"mkdir -p $run_dir && setsid -w bash -c 'echo \\\$\\\$ > $run_dir/$name; exec $inner'\""
+}
+
+stop_groups() {
+    ddev exec "for f in $1/*; do [ -f \"\$f\" ] && kill -TERM -- -\"\$(cat \"\$f\")\" 2>/dev/null || true; done; rm -rf $1; true" >/dev/null 2>&1 </dev/null || true
 }
 
 # Link public/storage, replacing a stale link. Relative when symfony/filesystem is installed.

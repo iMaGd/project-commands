@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# just db migrate|seed|import <file>, DDEV profile.
+# just db migrate|seed|export [file]|import <file>, DDEV profile.
+# seed runs the project's seeders as they are; just reset is the way back to fresh demo data.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
@@ -21,13 +22,41 @@ case "${1:-}" in
                       seed_database ;;
             *) not_covered db ;;
         esac ;;
+    export)
+        # Reads only, so it never asks. Compressed unless the name ends in .sql.
+        file="${2:-dumps/local-$(date +%Y%m%d-%H%M).sql.gz}"
+        [ ! -e "$file" ] || { echo "$file exists: name another file, for example just db export dumps/local-2.sql.gz. Nothing written." >&2; exit 1; }
+        mkdir -p "$(dirname "$file")"
+        case "$file" in *.sql) gzip=false ;; *) gzip=true ;; esac
+        RECIPE_SYNC_AT_END=1
+        if ! out=$(ddev export-db --file="$file" --gzip="$gzip" </dev/null 2>&1); then
+            rm -f "$file"
+            echo "The export failed: $(ddev_error "$out")" >&2
+            exit 1
+        fi
+        echo "Wrote $file ($(du -h "$file" | cut -f1 | tr -d ' '))."
+        # 1: inside the repository and not ignored (128: outside it).
+        ignored=0; git check-ignore -q "$file" 2>/dev/null || ignored=$?
+        if [ "$ignored" -eq 1 ]; then
+            echo "Warning: git doesn't ignore $file: keep dumps in dumps/, and never commit one." >&2
+        fi ;;
     import)
         file="${2:?Name the file, for example: just db import dumps/stage.sql.gz}"
         [ -f "$file" ] || { echo "No file at $file. Nothing changed." >&2; exit 1; }
         confirm_target import "the local database: it is replaced with $file"
-        ddev snapshot --name "before-import-$(date +%Y%m%d-%H%M%S)"
-        ddev import-db --file="$file" ;;
-    *) echo "Use just db migrate, just db seed or just db import <file>." >&2; exit 1 ;;
+        # Daemons hold database sessions (PostgreSQL won't drop a database in use), and workers
+        # would run jobs against a half-imported database: stop them now, and start them again
+        # when import ends, passed or failed.
+        RECIPE_CLEANUP=start_daemons
+        stop_daemons
+        ddev snapshot --name "before-import-$(date +%Y%m%d-%H%M%S)" </dev/null
+        if ! out=$(ddev import-db --file="$file" </dev/null 2>&1); then
+            echo "The import failed: $(ddev_error "$out")" >&2
+            echo "ddev snapshot restore --latest brings the database back." >&2
+            exit 1
+        fi
+        echo "Imported $file." ;;
+    *) echo "Use just db migrate, just db seed, just db export [file] or just db import <file>." >&2; exit 1 ;;
 esac
 
 run_hook db after "$@"

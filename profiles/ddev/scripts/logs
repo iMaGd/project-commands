@@ -1,8 +1,35 @@
 #!/usr/bin/env bash
 # just logs, DDEV profile: follow the app's log (see app_log_command in scripts/lib/ddev.sh).
+# What follows the log in the container runs in its own process group there, so stopping this
+# recipe stops it too, with or without a terminal (Ctrl-C, or SIGINT or SIGTERM from a program).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
 
-$(app_log_command)
+cmd=$(app_log_command)
+run_dir="/tmp/just-logs/$$"
+wrapped=$(in_own_group "$run_dir" logs "$cmd")
+# Nothing runs in the container (ddev logs): stopping the host command is enough.
+[ "$wrapped" != "$cmd" ] || exec $cmd
+
+pid=""
+# Signals are ignored while it runs: just passes a SIGTERM on to the script, so one sent to the
+# process group arrives twice, and the second would cut the cleanup short.
+stop_logs() {
+    trap '' INT TERM
+    trap - EXIT
+    stop_groups "$run_dir"
+    [ -z "$pid" ] || kill "$pid" 2>/dev/null || true
+    wait 2>/dev/null || true
+}
+trap 'stop_logs; exit 130' INT
+trap 'stop_logs; exit 143' TERM
+trap 'stop_logs' EXIT
+
+# In the background, so a signal reaches this script's trap even while the log is followed.
+bash -c "$wrapped" <&0 &
+pid=$!
+status=0
+wait "$pid" || status=$?
+exit "$status"

@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # just security [code|secrets|deps|config], DDEV profile. Reports only; never changes a file.
-# Covered: deps for any project; code and config for Laravel, WordPress and Craft CMS. secrets needs the project's own scanner.
+# Covered: deps and secrets for any project; code and config for Laravel, WordPress and Craft CMS.
+# secrets scans the tracked files; SECRETS_COMMAND adds a real scanner (gitleaks), history included.
 # A line accepted on purpose carries a comment with "security-ok:" (or a marker listed in
 # SECURITY_OK_MARKERS) followed by the reason; it is skipped. SECURITY_PATHS adds folders to the code scan.
-# High and medium findings fail the run, so just check stops on them; low ones are reported only.
+# High and medium findings fail the run; low ones are reported only. In just check, only committed
+# secrets and dependency advisories fail it. --details prints each dependency tool's own report.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
@@ -14,16 +16,28 @@ failing=0
 accepted=0
 writing_baseline=""
 updating=""
+details=""
 
-# --baseline writes SECURITY_BASELINE from the current code and config findings; it refuses when
-# the file exists. --baseline --update rewrites it and shows what it added and removed.
+# --baseline [file] writes the baseline (the file given, else SECURITY_BASELINE) from the current
+# code and config findings; it refuses when the file exists. --baseline --update rewrites it and
+# shows what it added and removed.
 args=()
-for arg in "$@"; do
-    case "$arg" in
-        --baseline) writing_baseline=1 ;;
+baseline_setting="$SECURITY_BASELINE"
+baseline_named=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --baseline=*) writing_baseline=1; SECURITY_BASELINE="${1#*=}"; baseline_named=1 ;;
+        --baseline)
+            writing_baseline=1
+            case "${2:-}" in
+                ""|-*|code|secrets|deps|config) ;;
+                *) SECURITY_BASELINE="$2"; baseline_named=1; shift ;;
+            esac ;;
         --update) updating=1 ;;
-        *) args+=("$arg") ;;
+        --details) details=1 ;;
+        *) args+=("$1") ;;
     esac
+    shift
 done
 set -- "${args[@]+"${args[@]}"}"
 [ -z "$updating" ] || [ -n "$writing_baseline" ] || { echo "--update goes with --baseline: just security --baseline --update." >&2; exit 1; }
@@ -32,6 +46,7 @@ set -- "${args[@]+"${args[@]}"}"
 # recipe ends, however it ends.
 baseline_seen="" baseline_new=""
 if [ -n "$SECURITY_BASELINE" ]; then
+    [ -d "$(dirname "$SECURITY_BASELINE")" ] || { echo "No folder $(dirname "$SECURITY_BASELINE") for the baseline $SECURITY_BASELINE. Nothing written." >&2; exit 1; }
     baseline_seen="$SECURITY_BASELINE.seen.$$"
     baseline_new="$SECURITY_BASELINE.new.$$"
     remove_baseline_work() { rm -f "$baseline_seen" "$baseline_new" "$baseline_new.sorted"; }
@@ -39,10 +54,15 @@ if [ -n "$SECURITY_BASELINE" ]; then
     : > "$baseline_seen"
 fi
 if [ -n "$writing_baseline" ]; then
-    [ -n "$SECURITY_BASELINE" ] || { echo "Set SECURITY_BASELINE in scripts/settings.env to the file to write, for example security-baseline.tsv." >&2; exit 1; }
+    if [ -z "$SECURITY_BASELINE" ]; then
+        echo "Set SECURITY_BASELINE in scripts/settings.env, for example SECURITY_BASELINE=scripts/security-baseline.tsv," >&2
+        echo "or name the file: just security --baseline scripts/security-baseline.tsv. Nothing written." >&2
+        exit 1
+    fi
+    RECIPE_SYNC_AT_END=1
     [ "$#" -eq 0 ] || { echo "just security --baseline takes no parts: it covers code and config." >&2; exit 1; }
     if [ -f "$SECURITY_BASELINE" ] && [ -z "$updating" ]; then
-        echo "$SECURITY_BASELINE exists: just security --baseline --update rewrites it and shows what changes. Nothing changed." >&2
+        echo "$SECURITY_BASELINE exists: just security --baseline${baseline_named:+ $SECURITY_BASELINE} --update rewrites it and shows what changes. Nothing changed." >&2
         exit 1
     fi
     : > "$baseline_new"
@@ -71,7 +91,10 @@ committed_env_files() {
 ddev_key_files() {
     local f
     while read -r f; do
-        [ -n "$f" ] && finding high key-committed "$f" "A private key is committed: remove it from git and replace the key." secret
+        [ -n "$f" ] || continue
+        # A key file with a PEM header is already reported by the content scan.
+        grep -qE -- '-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----' "$f" 2>/dev/null && continue
+        finding high key-committed "$f" "A private key is committed: remove it from git and replace the key." secret
     done < <({ git ls-files .ddev 2>/dev/null || true; } | { grep -E '(^|/)(id_rsa|id_dsa|id_ecdsa|id_ed25519)$|\.(pem|key|p12|pfx)$' || true; })
     return 0
 }
@@ -161,9 +184,101 @@ report() {
     done
 }
 
+# ---- Dependencies: one summary line per tool, then one line per advisory. --details prints
+# each tool's own report instead of the list.
+
+# plural <n> <one> <many>: "1 advisory", "3 advisories".
+plural() {
+    if [ "$1" -eq 1 ]; then echo "1 $2"; else echo "$1 $3"; fi
+}
+
+# Severity counts, worst first: "1 critical, 3 high" from lines of severities.
+severity_counts() {
+    sort | uniq -c | awk '{ n[$2] = $1 } END { split("critical high medium moderate low info unknown", o, " ");
+        for (i = 1; i <= 7; i++) if (n[o[i]]) out = out (out ? ", " : "") n[o[i]] " " o[i]; print out }'
+}
+
+deps_composer() {
+    local json rows count abandoned
+    if [ -n "$details" ]; then
+        ddev exec composer audit --no-interaction </dev/null || failing=$((failing + 1))
+        return 0
+    fi
+    # ddev exec, not ddev composer: DDEV wraps a failing composer's whole output in its own error.
+    json=$(ddev exec "composer audit --format=json --no-interaction 2>/dev/null || true" </dev/null || true)
+    if ! printf '%s' "$json" | grep -q '"advisories"'; then
+        echo "composer audit didn't run:" >&2
+        ddev exec composer audit --no-interaction </dev/null >&2 || true
+        failing=$((failing + 1))
+        return 0
+    fi
+    # Each advisory: severity, package, CVE (or the advisory id) and title, tab-separated.
+    rows=$(printf '%s\n' "$json" | awk '
+        function val(line) { sub(/^[^:]*:[[:space:]]*/, "", line); sub(/,$/, "", line); gsub(/^"|"$/, "", line); return line }
+        function flush() { if (id != "") printf "%s\t%s\t%s\t%s\n", (sev == "null" || sev == "" ? "unknown" : sev), pkg, (cve == "null" || cve == "" ? id : cve), title; id = "" }
+        /"abandoned":/ { flush(); exit }
+        /"advisoryId":/ { flush(); id = val($0); pkg = cve = title = sev = "" }
+        /"packageName":/ { pkg = val($0) }
+        /"cve":/ { cve = val($0) }
+        /"title":/ { title = val($0) }
+        /"severity":/ { sev = val($0) }
+        END { flush() }')
+    abandoned=$(printf '%s\n' "$json" | awk '/"abandoned":[[:space:]]*\{/ { on = 1; next } on && /^[[:space:]]*\}/ { exit } on && /":/ { n++ } END { print n + 0 }')
+    if [ -z "$rows" ]; then
+        echo "composer audit: no advisories."
+    else
+        count=$(printf '%s\n' "$rows" | grep -c .)
+        echo "composer audit: $(plural "$count" advisory advisories) ($(printf '%s\n' "$rows" | cut -f1 | severity_counts))."
+        printf '%s\n' "$rows" | awk -F'\t' 'BEGIN { split("critical high medium low unknown", o, " "); for (i in o) rank[o[i]] = i }
+            { printf "%d\t  %-9s %s  %s  %.80s\n", rank[$1], $1, $2, $3, $4 }' | sort -n -s -k1,1 | cut -f2-
+        failing=$((failing + 1))
+    fi
+    [ "$abandoned" -eq 0 ] || echo "composer audit: $(plural "$abandoned" "abandoned package" "abandoned packages"), reported only (composer audit lists them)."
+    return 0
+}
+
+deps_front() {
+    local pm json counts total noun
+    pm=$(front_manager)
+    if [ -n "$details" ] || [ "$pm" = yarn ]; then
+        # Yarn's report has no summary to read: its own output, once.
+        run_front audit </dev/null || failing=$((failing + 1))
+        return 0
+    fi
+    json=$(ddev exec "$pm audit --json 2>/dev/null || true" </dev/null || true)
+    # npm and pnpm both give metadata.vulnerabilities: info, low, moderate, high, critical.
+    counts=$(printf '%s\n' "$json" | awk '/"metadata":/ { m = 1 } m && /"vulnerabilities":/ { v = 1; next }
+        v && /\}/ { exit } v && /"(low|moderate|high|critical)":/ { k = $1; gsub(/[":]/, "", k); n = $2 + 0; if (n) printf "%d %s\n", n, k }')
+    if ! printf '%s' "$json" | grep -q '"metadata"'; then
+        echo "$pm audit didn't run:" >&2
+        run_front audit </dev/null >&2 || true
+        failing=$((failing + 1))
+        return 0
+    fi
+    if [ -z "$counts" ]; then
+        echo "$pm audit: no advisories."
+        return 0
+    fi
+    total=$(printf '%s\n' "$counts" | awk '{ t += $1 } END { print t }')
+    if [ "$pm" = npm ]; then noun=$(plural "$total" "vulnerable package" "vulnerable packages")
+    else noun=$(plural "$total" advisory advisories)
+    fi
+    echo "$pm audit: $noun ($(printf '%s\n' "$counts" | awk 'BEGIN { split("critical high moderate low", o, " ") }
+        { n[$2] = $1 } END { for (i = 1; i <= 4; i++) if (n[o[i]]) out = out (out ? ", " : "") n[o[i]] " " o[i]; print out }'))."
+    # npm lists each package with its severity; pnpm's list is longer: --details shows it.
+    if [ "$pm" = npm ]; then
+        printf '%s\n' "$json" | awk '/^  "vulnerabilities":/ { v = 1; next } v && /^  [^ ]/ { exit }
+            v && /^      "name":/ { name = $2; gsub(/[",]/, "", name) } v && /^      "severity":/ { s = $2; gsub(/[",]/, "", s); printf "  %-9s %s\n", s, name }'
+    else
+        echo "  just security deps --details lists them."
+    fi
+    failing=$((failing + 1))
+}
+
 deps() {
-    if [ -f composer.json ]; then ddev composer audit || failing=$((failing + 1)); fi
-    if has_front; then run_front audit || failing=$((failing + 1)); fi
+    if [ -f composer.json ]; then deps_composer; fi
+    if has_front; then deps_front; fi
+    return 0
 }
 
 code_laravel() {
@@ -196,11 +311,6 @@ code_laravel() {
 
 config_laravel() {
     local f line
-
-    # Settings files committed to git, other than the example.
-    while read -r f; do
-        [ -n "$f" ] && finding high env-committed "$f" "A settings file is committed: remove it from git and rotate its keys." secret
-    done < <(committed_env_files)
 
     line=$(grep -nE '^APP_KEY=.+' .env.example 2>/dev/null | cut -d: -f1 || true)
     [ -n "$line" ] && finding high app-key-example ".env.example:$line" "A key in .env.example: leave APP_KEY empty." secret
@@ -333,10 +443,6 @@ code_craftcms() {
 
 config_craftcms() {
     local f line
-    while read -r f; do
-        [ -n "$f" ] && finding high env-committed "$f" "A settings file is committed: remove it from git and rotate its keys." secret
-    done < <(committed_env_files)
-
     for f in $(git ls-files 2>/dev/null | grep -E '(^|/)\.env\.example' || true); do
         line=$(grep -nE '^CRAFT_SECURITY_KEY=.+' "$f" | cut -d: -f1 | head -n 1 || true)
         [ -n "$line" ] && finding high app-key-example "$f:$line" "A security key in a settings template: leave CRAFT_SECURITY_KEY empty." secret
@@ -357,6 +463,52 @@ config_craftcms() {
     return 0
 }
 
+# ---- Secrets: every project type. Tracked files only; SECRETS_COMMAND adds a real scanner.
+
+# rule<TAB>what it is<TAB>extended regex. Never print the match: the finding names the file and line.
+secret_patterns() {
+    cat <<'PATTERNS'
+private-key	A private key	-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----
+aws-key	An AWS access key	(^|[^A-Z0-9])(AKIA|ASIA)[0-9A-Z]{16}([^A-Z0-9]|$)
+github-token	A GitHub token	(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})
+gitlab-token	A GitLab token	glpat-[A-Za-z0-9_-]{20,}
+stripe-live-key	A Stripe live key	(sk|rk)_live_[A-Za-z0-9]{20,}
+slack-token	A Slack token or webhook	(xox[abposr]-[A-Za-z0-9-]{10,}|hooks\.slack\.com/services/T[A-Za-z0-9]+/B[A-Za-z0-9]+/[A-Za-z0-9]+)
+jwt	A signed token (JWT)	eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}
+PATTERNS
+}
+
+secrets() {
+    local f rule what pattern files=() status
+    while read -r f; do
+        [ -n "$f" ] && finding high env-committed "$f" "A settings file is committed: remove it from git and rotate its keys." secret
+    done < <(committed_env_files)
+    ddev_key_files
+    # Tracked text files, leaving out installed code and lock files.
+    while IFS= read -r f; do
+        case "$f" in vendor/*|*/vendor/*|node_modules/*|*/node_modules/*|*.lock|*-lock.json|*-lock.yaml) continue ;; esac
+        [ -f "$f" ] && files+=("$f")
+    done < <(git ls-files 2>/dev/null || true)
+    if [ "${#files[@]}" -gt 0 ]; then
+        while IFS=$'\t' read -r rule what pattern; do
+            while IFS=: read -r f line _; do
+                [ -n "$line" ] && finding high "$rule" "$f:$line" "$what is committed: remove it, rotate it, and purge it from the history." secret
+            done < <(printf '%s\0' "${files[@]}" | xargs -0 grep -nIE -- "$pattern" 2>/dev/null | accepted_out)
+        done < <(secret_patterns)
+    fi
+    if [ -n "$SECRETS_COMMAND" ]; then
+        echo "Running SECRETS_COMMAND"
+        status=0
+        bash -c "$SECRETS_COMMAND" </dev/null || status=$?
+        if [ "$status" -ne 0 ]; then
+            echo "SECRETS_COMMAND failed (exit $status): see its report above." >&2
+            secrets_found=$((secrets_found + 1))
+            failing=$((failing + 1))
+        fi
+    fi
+    return 0
+}
+
 covered() {
     case "$(project_type)" in laravel|wordpress|craftcms) return 0 ;; esac
     echo "just security $1 has no section for DDEV project type \"$(project_type)\": add one to scripts/security." >&2
@@ -368,9 +520,8 @@ run() {
     case "$1" in
         deps)    echo "== deps"; deps ;;
         code)    covered code && { echo "== code"; "code_$(project_type)"; } ;;
-        config)  covered config && { echo "== config"; ddev_key_files; "config_$(project_type)"; } ;;
-        secrets) echo "just security secrets isn't covered by the DDEV profile: add a scanner to scripts/security." >&2
-                 failing=$((failing + 1)) ;;
+        config)  covered config && { echo "== config"; "config_$(project_type)"; } ;;
+        secrets) echo "== secrets"; secrets ;;
         *)       echo "Unknown part \"$1\": use code, secrets, deps or config." >&2; exit 1 ;;
     esac
 }
@@ -393,6 +544,9 @@ if [ -n "$writing_baseline" ]; then
     mv "$baseline_new.sorted" "$SECURITY_BASELINE"
     echo "Accepted: $summary."
     echo "Wrote $(grep -c . "$SECURITY_BASELINE" || true) entries to $SECURITY_BASELINE. Review it like code and commit it; new findings still show."
+    if [ "$baseline_setting" != "$SECURITY_BASELINE" ]; then
+        echo "Set SECURITY_BASELINE=$SECURITY_BASELINE in scripts/settings.env, so just security reads it."
+    fi
     if [ "$secrets_found" -gt 0 ]; then
         echo "$secrets_found committed secrets found above: they can't be accepted. Remove them from git and rotate them." >&2
         exit 1
@@ -402,12 +556,12 @@ fi
 
 if [ "$#" -eq 0 ]; then
     run deps
+    run secrets
     if covered code 2>/dev/null; then
         run code
         run config
-        echo "Not covered by the DDEV profile: secrets." >&2
     else
-        echo "Not covered by the DDEV profile for type \"$(project_type)\": code, secrets, config." >&2
+        echo "Not covered by the DDEV profile for type \"$(project_type)\": code, config." >&2
     fi
 else
     for part in "$@"; do run "$part"; done

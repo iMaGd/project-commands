@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.12.0 (draft)
+
+Fixes and gaps found by the first project adopting the DDEV profile, approved by the owner's reviewer.
+
+- `just check` runs every step even after one fails, then prints which passed and failed, and fails when any did. A project's own checks are a step like the others.
+- New step in the `db` group: `just db export [file]` writes a compressed copy of the local database into `dumps/` (a dated name by default) and prints the path. It only reads, so it never asks. `db import` takes a fetched or an exported copy.
+- `db seed` runs the project's seeders as they are; the spec doesn't promise they can run twice. `reset` is the way back to fresh demo data.
+- Template: a "Project recipes" section at the end of the justfile, with the naming rule.
+- DDEV profile: `security deps` runs the audits with `ddev exec`, not `ddev composer` (DDEV wrapped a failing audit's whole output in its own error). It prints one summary line per tool, then one line per advisory; `--details` prints each tool's own report.
+- DDEV profile: `security secrets` is covered for every project type: committed settings files, private keys under `.ddev/` (both moved from `config`), private key headers and well-known token shapes in tracked files. New setting `SECRETS_COMMAND` adds a real scanner (`gitleaks`), history included; `doctor` notes `gitleaks` when it is installed and the setting is empty. A bare `just security` no longer prints "Not covered: secrets".
+- DDEV profile: `just logs` stops what it started in the container (`artisan pail`, `tail -F`) on Ctrl-C, SIGINT or SIGTERM, with or without a terminal. `just dev` and `logs` share the cleanup, which now ignores a second signal while it runs.
+- DDEV profile: `just pull` with no remote, or on a branch with no upstream, prints one line and exits 0. `doctor` notes a repository with no remote.
+- DDEV profile: `deps outdated` prints Composer's legend once, in order with the rows, and the front end's `outdated` no longer shows an error when something is outdated.
+- DDEV profile: `just dev` leaves `front` out of its default parts when `.ddev/` exposes no port for it, and says how to expose one; `just dev front` starts it with a warning.
+- DDEV profile: `db import` stops the daemons first (Horizon after `horizon:terminate`) and starts them again however it ends: PostgreSQL refused to replace a database a worker held. A failed import prints the database's own error instead of DDEV's usage page.
+- DDEV profile: `setup`, `update`, `deps upgrade`, `db export` and `security --baseline` sync Mutagen at the end, so lock files reach the host at once.
+- DDEV profile: `security --baseline <file>` writes the baseline to the file given, and says to set `SECURITY_BASELINE` to it.
+
 ## 0.11.1 (draft)
 
 - README: the cheatsheet covers `--only`, project recipe shapes (`access`, a project's own steps) and the settings files.

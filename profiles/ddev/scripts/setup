@@ -25,6 +25,8 @@ if [ "$(project_type)" = "craftcms" ] && [ ! -f .env ] && [ -n "$(craft_env_temp
 fi
 ensure_ssh
 run_hook setup before "$@"
+# Installs write lock files and settings in the container: sync them to the host at the end.
+RECIPE_SYNC_AT_END=1
 mutagen_sync
 if [ -f composer.json ]; then ddev composer install --no-interaction; fi
 if has_front; then run_front install; fi

@@ -1,6 +1,6 @@
 # DDEV profile
 
-Follows project-commands v0.11.1.
+Follows project-commands v0.12.0.
 
 Scripts for projects that run locally in [DDEV](https://ddev.readthedocs.io). The recipe names and their meanings are the ones in [SPEC.md](../../SPEC.md); only what runs underneath is filled in.
 
@@ -9,10 +9,10 @@ Scripts for projects that run locally in [DDEV](https://ddev.readthedocs.io). Th
 - just 1.60.0 or later
 - DDEV, with a container runtime it supports, running
 - A DDEV project: `.ddev/config.yaml` at the repository root
-- For `just dev front`: the dev server's port exposed in `.ddev/config.yaml` (`web_extra_exposed_ports`), or the browser can't reach it
+- For `just dev front`: the dev server's port exposed in `.ddev/config.yaml` (`web_extra_exposed_ports`), or the browser can't reach it. Without one, `just dev` leaves `front` out of its default parts and says how to expose it; `just dev front` starts it with a warning
 - For the `store` part: the platform's command line installed on the host and signed in
 
-`just doctor` checks these. It also reports DDEV services and daemons that aren't running, the Mutagen sync status, services `.env` names that the project doesn't have, SSH keys Composer needs and whether each private repository answers to them (without prompting or writing `known_hosts`), the host's Node version (`HOST_NODE_VERSION`) and tools (`HOST_TOOLS`), several front-end lock files, and repositories added by `composer.local.json`.
+`just doctor` checks these. It also reports DDEV services and daemons that aren't running, the Mutagen sync status, services `.env` names that the project doesn't have, SSH keys Composer needs and whether each private repository answers to them (without prompting or writing `known_hosts`), the host's Node version (`HOST_NODE_VERSION`) and tools (`HOST_TOOLS`), several front-end lock files, and repositories added by `composer.local.json`. It notes a repository with no git remote, and `gitleaks` on the machine while `SECRETS_COMMAND` is empty.
 
 ## Adopting it
 
@@ -52,7 +52,8 @@ The scripts read the project type from `type:` in `.ddev/config.yaml`. A recipe 
 | `RELEASE_COMMAND` | Empty | Builds the release package (see Releases); it gets `RELEASE_PACKAGE` and the rest |
 | `RELEASE_DIR` | `releases` | Where release packages go |
 | `SECURITY_PATHS` | Empty | Extra folders for `just security code`; patterns work (`packages/*/src`) |
-| `SECURITY_BASELINE` | Empty | A file of accepted existing findings (see Security findings); `just security --baseline` writes it and `--baseline --update` rewrites it |
+| `SECURITY_BASELINE` | Empty | A file of accepted existing findings (see Security findings); `just security --baseline` writes it and `--baseline --update` rewrites it. `--baseline <file>` writes another file |
+| `SECRETS_COMMAND` | Empty | A secrets scanner for `just security secrets`, run on the host from the DDEV folder after the built-in scan; it fails the run by exiting non-zero. For the history too: `gitleaks git --redact --no-banner` |
 | `SECURITY_OK_MARKERS` | Empty | Extra markers that accept a line on purpose, besides `security-ok:`, separated by commas; matched as plain text |
 | `HTTPS_AT_EDGE` | Empty | `yes` when a CDN or proxy enforces HTTPS, so `just security config` doesn't ask the app to |
 | `HOST_NODE_VERSION` | Empty | The lowest Node major version host tools need; `just doctor` checks it |
@@ -69,10 +70,11 @@ A hook is the project's own script in `scripts/`, so it keeps its steps without 
 
 - **`scripts/<recipe>.before`** runs first, **`scripts/<recipe>.local`** runs last when the recipe passed (it is the "after" hook; the name stays from earlier versions), and **`scripts/<recipe>.always`** runs when the recipe ends, passed or failed, even on Ctrl-C. `.always` gets the recipe's exit status as `$1` and `RECIPE_STATUS`, and the recipe keeps that status. Use it to undo what `.before` did (files moved aside for the tests, for example).
 - **Environment:** hooks get the recipe's arguments, run from the DDEV project's folder, and see the settings, `SCRIPTS_DIR` and `REPO_ROOT` (where the justfile is). They may run host tools; list them in `HOST_TOOLS` so `just doctor` checks them. A hook must be executable. A hook can use the profile's helpers: `source "$SCRIPTS_DIR/lib/ddev.sh"`, then for example `ensure_ssh`.
+- **`check` runs `check.local` as one of its steps,** even when an earlier step failed, so the project's own checks always run and appear in the summary.
 - **Which recipes:** `setup`, `update`, `reset`, `start`, `stop`, `test`, `format`, `lint`, `check`, `build`, `clear`, `optimize`, `db`, `deps`, `security`, `release` and `queue` (every step but `watch`). The watchers (`dev`, `queue watch`), `logs`, `console` and `shell` have none.
 - **Where `.before` runs:** in `setup`, after the settings template is copied to `.env` and the SSH keys are loaded, before anything is installed; in `update`, after the SSH keys, before anything is installed; in `reset`, after the confirmation, before the daemons stop and the snapshot.
 - **`check` runs each check's own hooks** (`lint`, `security`, `test`, `build`), so don't repeat their setup in `check.before`. Static checks of the project's own (an audit command) fit best in `lint.local`, so both `just lint` and `just check` run them.
-- **With Mutagen,** `test`, `check`, `build` and `format` sync files again after their `.local` and `.always` hooks, so the container and the host see what the hooks changed.
+- **With Mutagen,** `setup`, `update`, `test`, `check`, `build`, `format`, `deps upgrade`, `db export` and `security --baseline` sync files again at the end, after their `.local` and `.always` hooks, so the host has the lock files and other files written in the container at once.
 - **Common uses:** the project's own checks in `lint.local` or `check.local`; downloading built front-end assets (`just pull front`) in `setup.local` and `update.local`; fetching a settings template that isn't in git, or setting values with `ddev dotenv set`, in `setup.before`; preparing local packages in `setup.before` and `update.before`.
 - **To replace a step** rather than add one, use the settings: `TEST_COMMAND` for the tests, `SEED_COMMAND` for the demo data.
 
@@ -84,9 +86,10 @@ When the DDEV project lives in a subfolder (with other tools at the repository r
 
 - **Every tool runs inside DDEV,** never the PHP, Composer or Node installed on the host. The one exception is the `store` part: an app-store platform's command line runs on the host, because it needs the browser and its own sign-in.
 - **`just stop` stops this project only,** never other DDEV projects.
+- **`just reset` and `just db import` stop the DDEV daemons first,** Horizon after `horizon:terminate`, and start them again when the recipe ends, passed or failed: PostgreSQL won't replace a database that a worker holds a session on.
 - **`just reset` and `just db import` take a DDEV snapshot first,** so `ddev snapshot restore` brings the database back. The snapshot covers the database only: not Redis, and not files in object storage. Both ask by typed name: `reset` and `import`, or `CONFIRM=reset` and `CONFIRM=import` without a terminal.
 - **`just reset` refuses to run unless the app is set to local** (`APP_ENV=local` for Laravel).
-- **`just dev` leaves nothing running,** on the host or in the container, after Ctrl-C or after one watcher stops.
+- **`just dev` and `just logs` leave nothing running,** on the host or in the container, after Ctrl-C, SIGINT or SIGTERM (with or without a terminal), or after one watcher stops. What they run in the container gets its own process group there, which is stopped as a whole.
 - **`just dev` never starts the `store` part by default.** A platform's dev session can change the app's remote settings (its URLs, for example), so it runs only when named: `just dev store`, or in `DEV_PARTS`.
 - **A worker never runs twice.** `just dev queue` and `just dev schedule` are refused when the same worker already runs as a DDEV daemon (`web_extra_daemons`).
 - **The registered folder wins.** DDEV refuses to start a project from a path spelled with other capitals than the one it registered (`Projects` and `projects`). The scripts move to the registered spelling, and `just doctor` notes it. This corrects capitals only: a symlinked path is left alone. The registered folder comes from DDEV's own project list (`~/.ddev/project_list.yaml`, or the same file in the XDG config folder), an internal file, with `ddev list` as the fallback.
@@ -99,20 +102,22 @@ When the DDEV project lives in a subfolder (with other tools at the repository r
 | --- | --- |
 | `just start` / `stop` / `restart` | `ddev start`, `ddev stop`. `stop` says what it leaves running: other DDEV projects and DDEV's shared router. `restart` rebuilds: `ddev start` rebuilds the containers, so a changed `.ddev/` build definition takes effect. A separate stack the project needs (a test stack outside DDEV) starts and stops in `start.local` and `stop.local` |
 | `just shell` | `ddev ssh` |
-| `just logs` | The web container's log: `ddev logs --follow --tail 20` |
+| `just logs` | The web container's log: `ddev logs --follow --tail 20`. Stopping it stops what it started in the container |
 | `just setup` / `update` | `ddev start` when stopped; `ddev auth ssh` when Composer needs SSH keys and none is loaded; `composer install`; the front end's install when it has a lock file; then the hook |
 | `just build [front]` | The front end's `build` script; with Mutagen, files are synced before and after, so the host has the built files. Never the deploy package |
 | `just format [path…] [--only <name>]` | With Mutagen, files are synced before and after, so the formatter sees the latest edits and the host its fixes. Paths are relative to the repository root and go to the DDEV project (`main`), or with `--only` to that app; an app gets them relative to its folder. Without paths, each app's `APP_<NAME>_FORMAT` runs too |
 | `just lint [path…] [--only <name>]` | Paths as for `format`. Without paths, each app's `APP_<NAME>_LINT` runs, and each package's `composer lint` script, else Pint in test mode on its folder (Laravel) and PHPStan with its own `phpstan.neon`. The hooks run either way, and get the paths |
 | `just console db` / `cache` | `ddev mysql` or `ddev psql`; `redis-cli` in the `redis` service |
-| `just db import <file>` | A snapshot, then `ddev import-db` |
-| `just deps outdated` / `upgrade` | `composer outdated --direct` and the front end's `outdated`; `composer update` and the front end's update. `upgrade` refuses while `composer.local.json` is present, because `composer update` would write its local package paths into `composer.lock` |
-| `just security [deps]` | `composer audit` and the front end's audit |
-| `just check` | `lint`, `security` (its pattern scans report only), `test`, then `build` when there is a front end; `check.before` and `check.local` add the project's own checks |
+| `just db export [file]` | `ddev export-db` into `dumps/local-<date>-<time>.sql.gz`, or the file given (uncompressed when it ends in `.sql`). Refuses a file that exists, prints the path, and warns when git doesn't ignore it |
+| `just db import <file>` | The daemons stopped, a snapshot, then `ddev import-db`. A failure prints the database's own error, not DDEV's usage page, and how to restore the snapshot |
+| `just deps outdated` / `upgrade` | `composer outdated --direct` (with one legend) and the front end's `outdated`; `composer update` and the front end's update. `upgrade` refuses while `composer.local.json` is present, because `composer update` would write its local package paths into `composer.lock` |
+| `just security [deps]` | `composer audit` and the front end's audit: one summary line per tool (`composer audit: 11 advisories (1 critical, 3 high)`), then one line per advisory (npm: per package). `--details` prints each tool's own report instead. Yarn's report is printed as is. Any advisory fails the run; abandoned packages are reported only |
+| `just security secrets` | Every project type. Committed settings files, private keys under `.ddev/`, and, in tracked files (leaving out `vendor/`, `node_modules/` and lock files), private key headers and well-known token shapes: AWS access keys, GitHub and GitLab tokens, Stripe live keys, Slack tokens and webhooks, signed tokens (JWT). The file and line are printed, never the match. Then `SECRETS_COMMAND` when set. It scans the working tree, not the history: set `SECRETS_COMMAND` for that |
+| `just check` | `lint`, `security` (its pattern scans report only), `test`, `build` when there is a front end, then `check.local`. Every step runs even after one fails, then a summary lists each as passed, failed or skipped, and the run fails when any failed. `check.before` runs first; if it fails, nothing else runs |
 | `just test [--only <name>] [args]` | Fails when the DDEV project isn't running. `TEST_COMMAND` when set; with Mutagen, files synced first and after the hooks. A failed sync fails `test`, `check`, `build` and `format`. Then each app's `APP_<NAME>_TEST`, and each package's `composer test` script, else its own Pest or PHPUnit, else the project's runner with its `phpunit.xml`. The arguments go to the DDEV project (`main`), or with `--only` to the one named |
 | `just release check` | The release build from the working tree, with no tag needed (the version is `check` when there's none), into a temporary folder in `RELEASE_DIR`; the zip is tested, then deleted. Uncommitted changes are a warning. No hooks run, and nothing is tagged, recorded or sent. `RELEASE_COMMAND` must write `$RELEASE_PACKAGE` and honour `RELEASE_DIR`: a build that writes elsewhere in the real `RELEASE_DIR` fails the check, since one with a fixed output path would overwrite real releases |
 | `just update` | Also, after the hook, restarts every DDEV daemon (`web_extra_daemons`), not only workers, so each loads the new code. A Horizon daemon gets `horizon:terminate`, which lets running jobs finish before DDEV starts it again; every other daemon is restarted by name. A daemon that fails to restart is reported and never stops `update`. With Mutagen, files are synced at the start and again before the restart |
-| `just pull` | `git pull --ff-only` |
+| `just pull` | `git pull --ff-only`. With no remote, or on a branch with no upstream, one line saying so, and exit 0 |
 | `just dev front` | Each script in `FRONT_SCRIPTS` |
 | `just dev store` | `STORE_DEV`, on the host |
 | `just dev logs` | The same log as `just logs` |
@@ -145,7 +150,7 @@ The front end's package manager comes from `packageManager` in `package.json`, e
 | `just queue watch` | As `just dev queue`. Refused, naming the command that stops it, when a worker already runs as a DDEV daemon |
 | `just dev schedule` | `artisan schedule:work`. Refused when the scheduler already runs as a DDEV daemon |
 | `just security code` | A scan for risky patterns: raw SQL built from a variable, shell commands or `eval` with a variable, `unserialize`, mass assignment from all input, mass-assignment protection turned off, unescaped Blade output, weak hashes |
-| `just security config` | Committed settings files, a key in `.env.example`, debug on by default, session cookies readable by scripts, sent without HTTPS or sent cross-site, nothing forcing HTTPS |
+| `just security config` | A key in `.env.example`, debug on by default, session cookies readable by scripts, sent without HTTPS or sent cross-site, nothing forcing HTTPS |
 
 **WordPress** (`type: wordpress`)
 
@@ -195,7 +200,7 @@ Covered: a site repository, with Craft at the project's root. A standalone plugi
 | `just db migrate` / `seed` | `craft migrate/all`; `SEED_COMMAND`, since Craft has no seeding of its own |
 | `just logs` | The newest three files in `storage/logs` (Craft names them by date), as they are when the command starts |
 | `just security code` | A scan of `modules`, `src`, `config` and `SECURITY_PATHS`: SQL built from a variable (`createCommand`, `where`), shell commands or `eval` with a variable, `unserialize`, weak hashes; and `|raw` in Twig templates |
-| `just security config` | Committed settings files, a security key in a settings template, dev mode or admin changes on in `.env.example.production`, and dev mode or admin changes always on in `config/general.php` |
+| `just security config` | A security key in a settings template, dev mode or admin changes on in `.env.example.production`, and dev mode or admin changes always on in `config/general.php` |
 
 `optimize` has no Craft section.
 
@@ -211,17 +216,18 @@ The storage link is relative when `symfony/filesystem` is installed, and absolut
 
 - **Each finding is one line:** severity, rule id, file and line, what to do.
 - **High and medium findings fail `just security`.** Low ones are reported only.
-- **In `just check` the pattern scans report only:** findings from `code` and `config` are printed but never fail `check`. Committed secrets they find (such as `key-committed`) and the dependency audit (`deps`) still do. Run `just security` to check strictly.
+- **In `just check` the pattern scans report only:** findings from `code` and `config` are printed but never fail `check`. Committed secrets (`secrets`, and keys `config` finds such as `app-key-example`) and the dependency audit (`deps`) still do. Run `just security` to check strictly.
 - **A line accepted on purpose** carries a comment with `security-ok:` and the reason, and is skipped: `md5($id); // security-ok: cache key only`. A marker with no reason after it doesn't count. A project that already uses another marker lists it in `SECURITY_OK_MARKERS`. A marker accepts every finding on its line, whatever the reason says: keep such lines short.
 - **Order:** the findings, then `security.local` only when the checks passed, then the verdict line. `security.always` runs either way.
 - **First run on an older codebase:** expect findings in code written before the scan existed. Mark the accepted ones with a reason, and fix the rest; until then `just security` fails on them, while `just check` only reports them.
 - **Each finding names its rule,** a stable id in brackets: `high    [unserialize] app/Old.php:2  …`. Rewording the advice in a later version changes no id.
-- **A baseline accepts an older codebase's existing findings at once.** Set `SECURITY_BASELINE` (for example `security-baseline.tsv`, relative to the DDEV folder) and run `just security --baseline`. It prints what it accepted, by severity, and writes one line per file, rule and line: the file, the rule id, a SHA-256 of the line's trimmed text, and how many identical lines it accepts. The line's text itself is never written, so the committed file can't copy a secret from the code. No line numbers: moving code or editing other lines keeps a finding accepted, while editing the line, or adding one more identical line than the count, shows it again.
+- **A baseline accepts an older codebase's existing findings at once.** Set `SECURITY_BASELINE` (for example `scripts/security-baseline.tsv`, relative to the DDEV folder) and run `just security --baseline`, or name the file: `just security --baseline scripts/security-baseline.tsv`, which then says to set `SECURITY_BASELINE` to it. It prints what it accepted, by severity, and writes one line per file, rule and line: the file, the rule id, a SHA-256 of the line's trimmed text, and how many identical lines it accepts. The line's text itself is never written, so the committed file can't copy a secret from the code. No line numbers: moving code or editing other lines keeps a finding accepted, while editing the line, or adding one more identical line than the count, shows it again.
 - **The baseline is committed, reviewed like code, and written again only on purpose.** `--baseline` refuses when the file exists. `just security --baseline --update` rewrites it and lists each change with its count (`+1`, `-1`), so the commit's reviewer sees what was accepted. `just security` counts the accepted findings, and, when both `code` and `config` ran, the entries no longer found, so the file can shrink; neither fails the run.
-- **Private keys committed under `.ddev/`** (`id_rsa`, `id_ed25519`, `id_ecdsa`, `*.pem`, `*.key`, `*.p12`) are a high finding for every project type (`key-committed`): `homeadditions` is copied into the container's home. Like other committed secrets, they are never accepted by the baseline.
+- **Private keys committed under `.ddev/`** (`id_rsa`, `id_ed25519`, `id_ecdsa`, `*.pem`, `*.key`, `*.p12`) are a high finding for every project type (`key-committed`, in `secrets`): `homeadditions` is copied into the container's home. Like other committed secrets, they are never accepted by the baseline.
+- **A test value that looks like a token** (a sample JWT in a test) is accepted like any other line, with `security-ok:` and the reason on its line.
 - **Secrets are never printed.** `doctor`, `security` and `setup` name the settings (`CRAFT_SECURITY_KEY`, `WP_ADMIN_PASSWORD`, `CRAFT_ADMIN_PASSWORD`), never their values.
 - **DDEV's own `.ddev/.env*` files** hold local values, so they count as committed settings only when one holds a key, secret, token or password with a value. The one value accepted is DDEV's local `db`, and only for database variables (`DB_*`, `CRAFT_DB_*`): an `API_TOKEN` of `db` still counts.
-- **Committed secrets are never accepted:** a committed settings file, a key in `.env.example`, a password or key in `wp-config*.php`. `--baseline` prints them and exits 1. A project with keys in git adopts `just security` strictly only after removing and rotating them, which is its owner's work.
+- **Committed secrets are never accepted:** a committed settings file, a key in `.env.example`, a password or key in `wp-config*.php`, a token in the code. `--baseline` covers `code` and `config`: it prints the secrets `config` finds and exits 1. A project with keys in git adopts `just security` strictly only after removing and rotating them, which is its owner's work.
 - **"Nothing forces HTTPS" has a folder and no line,** so the baseline keeps it with an empty text. When the edge (a CDN or proxy) enforces HTTPS, set `HTTPS_AT_EDGE=yes` instead.
 - **Other audits keep their own baselines.** A project that runs another audit tool (from `lint.local`, say) keeps that tool's own accepted list; this baseline covers only the profile's scans.
 - **The working files** sit next to the baseline, never in the system temp folder, and are removed however the run ends.
@@ -237,7 +243,7 @@ These stay the project's own scripts, as the spec says for profiles:
 
 - Remote groups: `deploy`, `infra`, `edge`, `servers`, `publish`, `upload`, and `just clear <env>`.
 - Data from an environment: `just pull <env>`, `just fetch`, `just pull front`. A project that always needs `just pull front` calls it from its `setup.local` and `update.local` hooks.
-- `just security secrets`, and `code` and `config` outside Laravel, WordPress and Craft CMS: add the project's scanners to `scripts/security`.
+- `code` and `config` outside Laravel, WordPress and Craft CMS: add the project's scanners to `scripts/security`. A full secrets scanner, history included: set `SECRETS_COMMAND`.
 - `just release tag`, and `just release` without `RELEASE_COMMAND` outside a WordPress plugin repository.
 - A standalone Craft CMS plugin repository. An outline for when one is needed: the local site requires the plugin as a Composer path repository (symlinked), and `setup` runs `craft plugin/install <handle>` with the handle from `extra.handle` in the plugin's `composer.json`; `release` runs the checks only, since a Craft plugin ships as a Composer package from a tag, with no zip; `publish` is the tag push; Craft versions are covered by a CI matrix. A plugin developed inside a larger repository (path repositories in a packages folder) uses the site layout.
 - Upgrading with Yarn 2 or later, which upgrades by package name: `ddev exec yarn up <package>`.

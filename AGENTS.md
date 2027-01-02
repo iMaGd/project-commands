@@ -30,6 +30,7 @@ These came from the owner's review, one by one:
 - **Safety (owner's decisions, 0.9.0):** `CONFIRM=<target>` is the only confirmation variable; saved plans are for `infra` only (no `deploy apply`); scrub lists for `prod` copies deny by default and replace JSON columns whole; committed secrets fail `just check`, pattern findings don't.
 - **Settings and deploys (owner's decisions, 0.10.0):** one committed `scripts/settings.env` (a profile's settings in their own section) plus a git-ignored `settings.local.env`; hosts only as SSH aliases, never in the repository; a laptop deploy to `stage` may ship uncommitted changes with a marker in the release name, while `prod`, `preprod` and CI refuse them; `deploy prod diagnose` redacts identities when `prod` is private.
 - **Names (owner's decisions, 0.11.0):** a shared local `queue` group (remote queues go through `deploy <env> run`); projects may add their own steps inside shared groups, named after the job and never reusing a shared step; `APPS` and `PACKAGES` settings, with `--only <name>`.
+- **Check and db (0.12.0, approved by the owner's reviewer):** `just check` runs every step even after one fails, then prints a summary and fails when any step did; `just db export [file]` is the local source for `db import`.
 - **Minimum just version: 1.60.0.**
 
 ## Safety rules the spec carries

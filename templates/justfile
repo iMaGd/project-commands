@@ -1,4 +1,4 @@
-# Follows project-commands v0.11.1 (see SPEC.md in the project-commands repository).
+# Follows project-commands v0.12.0 (see SPEC.md in the project-commands repository).
 # Needs just 1.60.0 or later. Each recipe calls a script in scripts/; the scripts hold the logic
 # and are what CI calls. Delete the recipes this project doesn't need; never rename them.
 
@@ -118,7 +118,7 @@ edge +args:
 servers +args:
     ./scripts/servers "$@"
 
-# Local database work: just db migrate|seed|import <file>
+# Local database work: just db migrate|seed|export [file]|import <file>
 db +args:
     ./scripts/db "$@"
 
@@ -141,3 +141,8 @@ publish target *args:
 # Copy the release to private storage: just upload <target> [--dry-run]
 upload target *args:
     ./scripts/upload "$@"
+
+# ---- Project recipes
+# This project's own recipes go here, below the shared ones. Name a group after its job and give
+# it subcommands (just access <account> grant). Never reuse a shared name, as a recipe or as a
+# step inside a shared group. See "Project recipes" in SPEC.md.

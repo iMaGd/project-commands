@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # just check, DDEV profile: the same checks CI runs before a deploy: lint, security, test, then
-# build when there is a front end. Each of those runs its own hooks too. scripts/check.before runs first and
-# scripts/check.local last, for the project's own checks.
+# build when there is a front end, then the project's own checks in scripts/check.local. Every step
+# runs, even after one fails; a summary follows, and the run fails when any step did. Each step
+# runs its own hooks too. scripts/check.before runs first; a failing one stops the run.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
@@ -9,9 +10,38 @@ require_project
 
 run_hook check before "$@"
 RECIPE_SYNC_AT_END=1
-"$SCRIPTS_DIR/lint"
-# The pattern scans (code, config) report only in check; the dependency audit can fail it.
-SECURITY_REPORT_ONLY=1 "$SCRIPTS_DIR/security"
-"$SCRIPTS_DIR/test"
-if has_front; then "$SCRIPTS_DIR/build"; fi
-run_hook check after "$@"
+
+results=()
+failed=0
+
+# step <name> <command…>: run it, note the result and carry on. Ctrl-C stops the whole run.
+step() {
+    local name="$1" status=0
+    shift
+    echo "== $name"
+    "$@" || status=$?
+    if [ "$status" -eq 130 ] || [ "$status" -eq 143 ]; then exit "$status"; fi
+    if [ "$status" -eq 0 ]; then results+=("passed   $name")
+    else results+=("failed   $name (exit $status)"); failed=$((failed + 1))
+    fi
+}
+
+step lint "$SCRIPTS_DIR/lint"
+# The pattern scans (code, config) report only in check; committed secrets and the dependency
+# audit can fail it.
+step security env SECURITY_REPORT_ONLY=1 "$SCRIPTS_DIR/security"
+step test "$SCRIPTS_DIR/test"
+if has_front; then step build "$SCRIPTS_DIR/build"; else results+=("skipped  build (no front end)"); fi
+# The project's own checks are a step here, so they run even when an earlier step failed.
+if [ -e "$SCRIPTS_DIR/check.local" ]; then
+    [ -x "$SCRIPTS_DIR/check.local" ] || { echo "scripts/check.local isn't executable: run chmod +x scripts/check.local." >&2; exit 1; }
+    step check.local "$SCRIPTS_DIR/check.local" "$@"
+fi
+
+echo "== Summary"
+printf '%s\n' "${results[@]}"
+if [ "$failed" -gt 0 ]; then
+    echo "$failed failed." >&2
+    exit 1
+fi
+echo "Every step passed."

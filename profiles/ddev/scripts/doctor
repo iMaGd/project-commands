@@ -27,6 +27,14 @@ if [ -f "$SCRIPTS_DIR/settings.local.env.example" ]; then
     done
 fi
 
+# ---- Repository
+if git rev-parse --git-dir >/dev/null 2>&1 && [ -z "$(git remote)" ]; then
+    note "this repository has no git remote: just pull has nothing to pull"
+fi
+if [ -z "$SECRETS_COMMAND" ] && command -v gitleaks >/dev/null; then
+    note "gitleaks found: set SECRETS_COMMAND in scripts/settings.env to use it in just security secrets"
+fi
+
 if [ ! -f .ddev/config.yaml ]; then
     fail "no .ddev/config.yaml: run ddev config"
     echo "$problems to fix."; exit 1
