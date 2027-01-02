@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.13.0 (draft)
+
+Gaps found by a second project adopting the spec (a Laravel app deployed through CI, with an edge worker), approved by the owner's reviewer.
+
+- `just console <command…>` runs one command of the framework's command line and returns, so a project's own commands share one name without a group each. `db` and `cache` on their own keep their meaning. Without a terminal it runs without prompts, and the command's exit status is the recipe's.
+- Settings: `TOOL_ENV_<GROUP>_<ENV>` (`TOOL_ENV_EDGE_PROD`) maps a tool's environment for one group and wins over `TOOL_ENV_<ENV>` there. `-` maps to the tool's own default environment on purpose; an empty value still refuses. `tool_env <env> [group]` in `lib/settings.sh` reads both.
+- A private `prod` redacts emails, IP addresses and account ids in every read-only output (`status`, `releases`, `logs`), not only `diagnose`. New template helper `lib/redact.sh` (`redact`, `redact_for <env>`) for project scripts.
+- `check` may be stricter than an older CI on purpose: the fix is to add the check to CI. Dependency advisories still fail `check`.
+- New template helper `lib/gitlab.sh`: finds the pipeline for a commit, checks the jobs that ran passed, starts a manual job and follows its log, with the token from `GITLAB_TOKEN`, passed to curl through a file descriptor so `ps` never shows it. New example `examples/ci-deploy/`: a deploy that refuses unless HEAD is the tip of origin's default branch and the tree is clean, and asks on `prod`.
+- README: `export-ignore` covers `git archive` only; leave the justfile and `scripts/` out wherever the package is built.
+- DDEV profile: `just console <command…>` through `ddev artisan`, `ddev wp` or `ddev craft`.
+- DDEV profile: new hook `scripts/<recipe>.remote` for remote steps it doesn't cover: `just clear <env>` and `just pull <env>` / `just pull front`.
+- DDEV profile: raw SQL with a bindings argument is a low `sql-raw` finding, with advice; without bindings it stays high.
+
 ## 0.12.1 (draft)
 
 Polish from the adopting project's retest, approved by the owner's reviewer.

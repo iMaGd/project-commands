@@ -1,4 +1,4 @@
-# Follows project-commands v0.12.1 (see SPEC.md in the project-commands repository).
+# Follows project-commands v0.13.0 (see SPEC.md in the project-commands repository).
 # Needs just 1.60.0 or later. Each recipe calls a script in scripts/; the scripts hold the logic
 # and are what CI calls. Delete the recipes this project doesn't need; never rename them.
 
@@ -66,8 +66,8 @@ check:
 build *part:
     ./scripts/build "$@"
 
-# Open an interactive session inside the local app: just console [db|cache]
-console *part:
+# Open a session inside the local app, or run one app command: just console [db|cache|command…]
+console *args:
     ./scripts/console "$@"
 
 # Open a shell inside the local environment

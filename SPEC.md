@@ -1,6 +1,6 @@
 # Project commands
 
-Version 0.12.1 (draft)
+Version 0.13.0 (draft)
 
 Every project names its [`just`](https://just.systems) recipes the same way, whatever runs underneath, so anyone moving between projects types the same words.
 
@@ -63,7 +63,9 @@ A project's settings that aren't secret live in one committed file, `scripts/set
 A tool's own environment names are mapped in settings:
 
 - **The environment list stays `stage`, `preprod`, `prod`.** A tool's own names (a command line's `--env staging`, a CI environment called `production`) are mapped one line per environment, for example `TOOL_ENV_PROD=production`. CI environment names are mapped the same way (`CI_ENV_PROD=production`); without a mapping the CI environment must carry the target's name.
-- **Every environment the project uses is mapped.** A missing mapping refuses; a script never falls back to the tool's default, which for some tools is production.
+- **A group whose tool names environments differently** maps them for that group alone: `TOOL_ENV_<GROUP>_<ENV>` (`TOOL_ENV_EDGE_PROD`, `TOOL_ENV_DEPLOY_STAGE`) wins over `TOOL_ENV_<ENV>` in that group's scripts.
+- **Every environment the project uses is mapped.** A missing or empty mapping refuses; a script never falls back to the tool's default by accident, which for some tools is production.
+- **`-` maps to the tool's own default environment** (a command line run with no `--env`), asked for on purpose: `TOOL_ENV_EDGE_PROD=-`.
 - **A tool environment with no counterpart here** (a worker's `test`) isn't exposed as an environment. It maps to `stage` only if it touches no production system (database, storage, queues, accounts). Otherwise it stays in the tool's own hands, or it becomes a free `infra` target that asks like `prod`.
 - **`infra` targets other than environments** (`shared`, `backup`, `bootstrap`) are free names listed in settings. They ask like `prod`. `infra` checks each target against its module folders: a target that settings don't list, or that has no module folder, refuses.
 
@@ -87,14 +89,15 @@ Every project has these names, with no group. They act on the local machine only
 | `just lint [path…]` | Report style and static-analysis problems, in the code or the paths given | Change files |
 | `just check` | The same checks CI runs before a deploy | Skip a check CI runs |
 | `just build` | Build everything for production locally. `just build front` builds the front-end assets only (styles, scripts, images). Never the deploy package: that's `just deploy build` | Publish anything |
-| `just console [part]` | An interactive session inside the local app. `just console db` opens the local database's client, `just console cache` the local cache's | Connect to a deployed app |
+| `just console [part \| command…]` | An interactive session inside the local app. `just console db` opens the local database's client, `just console cache` the local cache's. Any other words run one command of the framework's command line, then return | Connect to a deployed app |
 | `just shell` | A shell inside the local environment. Alias: `just ssh` (the only alias) | Connect to a server |
 
 In a project with no services to run (a package manager alone), `start` runs the dev server, and `stop` and `restart` may be left out.
 
 - **`start` and `stop` cover every local service the project needs,** a separate test stack included. `stop` says what it leaves running on purpose (shared services, other projects).
 - **`restart` says whether it rebuilds** services whose build definition changed, or only restarts them.
-- **`check` runs every step, even after one fails,** then prints a summary of what passed and what failed, and fails when any step did. A project's own checks are a step like the others. A setup step that runs before the checks (a profile's `check.before` hook) is a gate: when it fails, no check runs.
+- **`check` runs every step, even after one fails,** then prints a summary of what passed and what failed, and fails when any step did. A project's own checks are a step like the others. A setup step that runs before the checks (a profile's `check.before` hook) is a gate: when it fails, no check runs. `check` may be stricter than an older CI on purpose (dependency advisories fail it): the fix is to add the missing check to CI, not to loosen `check`.
+- **`just console <command…>`** gives a project's own framework commands one shared name, with no project group for each: `just console queue:prune-failed`. `db` and `cache` on their own keep their meaning; with more words after them they are framework commands too. Without a terminal (piped, in a script) the command runs without prompts, and its exit status is the recipe's.
 - **`test` checks that what it needs is running,** a test database included, and fails with a clear message when something is missing.
 - **Paths for `format` and `lint`** are relative to the repository root. `format` makes sure the running environment sees what it wrote. Hooks get the paths and may ignore them. With paths, `lint` still runs the whole-project checks its hooks add.
 - **Scripts a framework ships** (a package manager's `setup` or `dev` script) stay where they are. A recipe may call one from inside its script when it does the same job, but never both that script and the recipe's own steps for the same job.
@@ -235,7 +238,7 @@ Options: `--force "<reason>"` and `--break-lock "<reason>"` ask on every environ
 - **It writes to a git-ignored `reports/` folder,** changes nothing remote and never asks. It says what it couldn't gather rather than failing. A deploy may run it at the end.
 - **It stores metadata by default:** never a setting's or secret's value.
 - **Reports may hold personal data and aren't scrubbed.** They stay out of git and synced folders, and are deleted when no longer needed.
-- **When a project declares `prod` private** in its settings, `deploy prod diagnose` redacts identities (names, IP addresses, emails, URLs) and says how many it redacted.
+- **When a project declares `prod` private** in its settings, `deploy prod diagnose` redacts identities (names, IP addresses, emails, URLs) and says how many it redacted. Every other read-only output from `prod` (`status`, `releases`, `logs`, and the like in other groups) redacts emails, IP addresses and account ids, and says how many.
 - **A project whose own `diagnose` ran status-style checks** keeps the old name for one release, printing `Use just deploy <env> status.`
 
 ## Infra recipes
@@ -412,7 +415,7 @@ A profile fills in the scripts for one local stack, so projects on that stack do
 
 - **Scripts only.** A profile never adds, renames or redefines a shared recipe: the names, meanings and refusals in this spec hold unchanged.
 - **`PROFILE.md`** states the spec version the profile follows, what the machine needs, what each recipe runs, and any extra rules.
-- **Settings and hooks.** A profile reads what differs between projects from its own marked section of `scripts/settings.env`. It runs a project's own `scripts/<recipe>.before` first, `scripts/<recipe>.local` last when the recipe passed, and `scripts/<recipe>.always` when the recipe ends, passed or failed, for every recipe it fills in that ends on its own (not the watchers, logs or interactive sessions). A project adds its own steps and checks this way instead of editing the profile's scripts, so a newer profile version copies over its scripts cleanly.
+- **Settings and hooks.** A profile reads what differs between projects from its own marked section of `scripts/settings.env`. It runs a project's own `scripts/<recipe>.before` first, `scripts/<recipe>.local` last when the recipe passed, and `scripts/<recipe>.always` when the recipe ends, passed or failed, for every recipe it fills in that ends on its own (not the watchers, logs or interactive sessions). A remote step of a local recipe that the profile doesn't cover (`just clear <env>`, `just pull <env> db`) runs the project's `scripts/<recipe>.remote` with every argument, when it has one. A project adds its own steps and checks this way instead of editing the profile's scripts, so a newer profile version copies over its scripts cleanly.
 - **Extra rules may only narrow the spec,** for example "run every tool inside the local environment, never on the host".
 - **Local recipes only.** Remote groups (`deploy`, `infra`, `edge`, `servers`, `publish`, `upload`) and data from an environment stay the project's own scripts.
 - **Framework sections.** A profile may cover several frameworks on one stack. It picks the section from the project's own settings, and stops with a clear message for a framework it doesn't cover.

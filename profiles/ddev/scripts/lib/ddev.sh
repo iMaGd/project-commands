@@ -156,6 +156,24 @@ run_hook() {
     "$hook" "$@"
 }
 
+# run_remote <recipe> <args…>: hand a remote branch the profile doesn't cover (just clear <env>,
+# just pull <env> db) to the project's scripts/<recipe>.remote, with every argument, from the
+# repository root. It never returns when the hook exists: the recipe ends with the hook's exit
+# status. Without a hook it returns, and the recipe says what isn't covered. Long environment
+# names are refused first.
+run_remote() {
+    local recipe="$1" hook="$SCRIPTS_DIR/$1.remote"
+    shift
+    case "${1:-}" in
+        production) echo "Unknown environment \"production\": did you mean prod?" >&2; exit 1 ;;
+        staging) echo "Unknown environment \"staging\": did you mean stage?" >&2; exit 1 ;;
+    esac
+    [ -e "$hook" ] || return 0
+    [ -x "$hook" ] || { echo "scripts/$recipe.remote isn't executable: run chmod +x scripts/$recipe.remote." >&2; exit 1; }
+    cd "$REPO_ROOT"
+    exec "$hook" "$@"
+}
+
 # Runs when a recipe that armed its hooks ends: the project's cleanup (RECIPE_CLEANUP), then
 # scripts/<recipe>.always, then a Mutagen sync for recipes whose hooks change files the container
 # reads (RECIPE_SYNC_AT_END). The recipe keeps its exit status unless a step here fails after

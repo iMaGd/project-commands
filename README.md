@@ -48,6 +48,7 @@ just lint [path…]         report problems, change nothing
 just check                every check CI runs before a deploy
 just build [front]        production build locally
 just console [db|cache]   interactive session in the app, or its database or cache
+just console <command…>   one command of the framework's command line
 just shell                shell in the local environment (alias: just ssh)
 ```
 
@@ -156,9 +157,9 @@ A profile fills in the scripts for one local stack. The recipe names never chang
 - **Scripts your framework ships** (a package manager's `setup` or `dev` script) stay. A recipe may call one when it does the same job, never alongside its own steps for that job.
 - **`just release` needs a tag.** A project that builds from its working tree today adds `just release tag` first, and uses `just release check` until then.
 - **Several apps in one repository** are listed in settings (`APPS`, `PACKAGES`); bare recipes cover them all and `--only <name>` picks one.
-- **Say which version you follow** in the comment at the top of your justfile: `# Follows project-commands v0.12.1`.
+- **Say which version you follow** in the comment at the top of your justfile: `# Follows project-commands v0.13.0`.
 - **Point your agents at it.** Add a line to your `AGENTS.md` or `CLAUDE.md` linking to the version of `SPEC.md` you follow.
-- **Keep it out of production.** The justfile and `scripts/` are development tools: leave them out of your deploy package (for example with `export-ignore` in `.gitattributes`).
+- **Keep it out of production.** The justfile and `scripts/` are development tools: leave them out of your deploy package. `export-ignore` in `.gitattributes` covers `git archive` only. Check how your package is built (`tar --exclude`, rsync filters, a Dockerfile's `.dockerignore`) and leave them out there.
 
 ## What's here
 
@@ -167,11 +168,12 @@ A profile fills in the scripts for one local stack. The recipe names never chang
 | `SPEC.md` | The naming rules and every shared command |
 | `AGENTS.md` | How the spec came about and how to maintain it, for people and AI agents |
 | `templates/justfile` | Every shared recipe, each calling its script |
-| `templates/scripts/` | A stub per recipe, `settings.env` and `settings.local.env.example`, plus `lib/confirm.sh` for typed confirmation and `lib/settings.sh` to read the settings |
+| `templates/scripts/` | A stub per recipe, `settings.env` and `settings.local.env.example`, plus `lib/confirm.sh` for typed confirmation, `lib/settings.sh` to read the settings, `lib/redact.sh` to redact output from a private `prod`, and `lib/gitlab.sh` to start a protected GitLab CI deploy |
 | `templates/.gitignore` | What every project keeps out of git |
 | `examples/containers/` | Scripts for a project whose services run in containers |
 | `examples/npm-only/` | Scripts for a project with a package manager alone |
 | `examples/plugin/` | Release and publish scripts for a plugin |
+| `examples/ci-deploy/` | A deploy script that starts a protected CI deploy job and follows it |
 | `profiles/ddev/` | Filled-in scripts for projects that run locally in DDEV |
 
 ## Versions

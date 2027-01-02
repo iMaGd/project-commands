@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# just deploy <env>: start the project's protected GitLab CI deploy job for the commit checked out,
+# then follow it. The deploy itself runs in CI; this script only starts it.
+#
+# Settings (scripts/settings.env): the CI job that deploys each environment, for example
+#   DEPLOY_JOB_STAGE=deploy-stage
+#   DEPLOY_JOB_PROD=deploy-prod
+# The token comes from the environment: GITLAB_TOKEN, never settings.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lib/settings.sh
+source scripts/lib/confirm.sh
+source scripts/lib/gitlab.sh
+
+env="${1:?Name the environment: just deploy stage}"
+check_env_name "$env"
+[ "$#" -eq 1 ] || { echo "just deploy $env $2 isn't offered by this project: it deploys through CI only." >&2; exit 1; }
+case " ${ENVIRONMENTS:-} " in *" $env "*) ;; *) echo "This project doesn't use $env (ENVIRONMENTS in scripts/settings.env). Nothing changed." >&2; exit 1 ;; esac
+job_key="DEPLOY_JOB_$(settings_key "$env")"
+job_name="${!job_key:-}"
+[ -n "$job_name" ] || { echo "No $job_key in scripts/settings.env: name the CI job that deploys $env. Nothing changed." >&2; exit 1; }
+
+gitlab_require
+
+# Only the tip of the default branch, exactly as pushed: CI deploys what the branch holds.
+git fetch --quiet origin
+branch=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null) || { echo "origin's default branch is unknown: run git remote set-head origin --auto. Nothing changed." >&2; exit 1; }
+head=$(git rev-parse HEAD)
+tip=$(git rev-parse "$branch")
+if [ "$head" != "$tip" ]; then
+    echo "HEAD ($(git rev-parse --short HEAD)) isn't the tip of $branch ($(git rev-parse --short "$branch")): check out ${branch#origin/} and pull first. Nothing changed." >&2
+    exit 1
+fi
+if [ -n "$(git status --porcelain)" ]; then
+    echo "The working tree has changes CI won't deploy: commit, stash or remove them first. Nothing changed." >&2
+    exit 1
+fi
+
+pipeline=$(gitlab_pipeline "$head")
+echo "Commit:   $(git log -1 --format='%h %s' HEAD)"
+echo "Pipeline: $(gitlab_web_url pipelines "$pipeline")"
+gitlab_wait_earlier "$pipeline"
+job=$(gitlab_job "$pipeline" "$job_name")
+
+if [ "$env" = "prod" ]; then
+    confirm_target prod "prod: CI job $job_name deploys commit $(git rev-parse --short HEAD)"
+fi
+gitlab_play "$job"
+echo "Started job $job_name: $(gitlab_web_url jobs "$job")"
+gitlab_follow "$job"

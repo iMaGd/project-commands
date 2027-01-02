@@ -7,7 +7,9 @@
 # local file wins over the committed one, and a variable already set in the environment wins over
 # both. Then it offers:
 #
-#   tool_env <env>            The tool's own name for a spec environment (TOOL_ENV_<ENV>).
+#   tool_env <env> [group]    The tool's own name for a spec environment: TOOL_ENV_<GROUP>_<ENV>
+#                             when set, else TOOL_ENV_<ENV>. "-" prints nothing: the tool's own
+#                             default environment, asked for on purpose.
 #   check_infra_target <t>    Refuse an infra target settings don't list or with no module folder.
 #   settings_host_values      Print the settings whose value looks like an IP address or host name.
 
@@ -47,16 +49,29 @@ settings_key() {
     printf '%s' "$1" | tr 'a-z-' 'A-Z_'
 }
 
-# tool_env <env>: prints the tool's own name for that environment. A missing mapping refuses:
-# never fall back to the tool's default, which for some tools is production.
+# tool_env <env> [group]: prints the tool's own name for that environment. TOOL_ENV_<GROUP>_<ENV>
+# (TOOL_ENV_EDGE_PROD) wins over TOOL_ENV_<ENV> for that group. The value "-" means the tool's own
+# default environment (a command line run with no --env) and prints nothing, so pass the flag only
+# when there is a name:
+#
+#   name=$(tool_env prod edge)
+#   some-tool deploy ${name:+--env "$name"}
+#
+# A missing or empty mapping refuses: never fall back to the tool's default by accident, since for
+# some tools it is production.
 tool_env() {
-    local key
+    local key group_key="" value
     key="TOOL_ENV_$(settings_key "$1")"
-    if [ -z "${!key:-}" ]; then
-        echo "No $key in scripts/settings.env: map $1 to the tool's own environment name. Nothing changed." >&2
+    [ -z "${2:-}" ] || group_key="TOOL_ENV_$(settings_key "$2")_$(settings_key "$1")"
+    if [ -n "$group_key" ] && [ -n "${!group_key:-}" ]; then
+        value="${!group_key}"
+    elif [ -n "${!key:-}" ]; then
+        value="${!key}"
+    else
+        echo "No ${group_key:+$group_key or }$key in scripts/settings.env: map $1 to the tool's own environment name, or to - for the tool's default. Nothing changed." >&2
         exit 1
     fi
-    printf '%s\n' "${!key}"
+    [ "$value" = "-" ] || printf '%s\n' "$value"
 }
 
 # check_infra_target <target>: the target must be an environment in ENVIRONMENTS or a free name in

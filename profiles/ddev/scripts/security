@@ -171,6 +171,7 @@ sha256() {
 }
 
 # scan <severity> <rule> <what to do> <extended regex> <path…>: one finding per matching line.
+# SCAN_WITH=<regex> keeps only the lines that also match it; SCAN_WITHOUT=<regex> drops them.
 scan() {
     local severity="$1" rule="$2" advice="$3" pattern="$4"
     shift 4
@@ -178,7 +179,9 @@ scan() {
     for p in "$@"; do [ -e "$p" ] && paths+=("$p"); done
     [ "${#paths[@]}" -eq 0 ] && return 0
     # No match is the normal case: grep's exit status must not end the scan (pipefail, set -e).
-    { grep -rnE --include='*.php' --exclude-dir=vendor --exclude-dir=node_modules "$pattern" "${paths[@]}" 2>/dev/null || true; } | accepted_out |
+    { grep -rnE --include='*.php' --exclude-dir=vendor --exclude-dir=node_modules "$pattern" "${paths[@]}" 2>/dev/null || true; } |
+        { if [ -n "${SCAN_WITH:-}" ]; then grep -E -- "$SCAN_WITH" || true; else cat; fi; } |
+        { if [ -n "${SCAN_WITHOUT:-}" ]; then grep -vE -- "$SCAN_WITHOUT" || true; else cat; fi; } | accepted_out |
         while IFS=: read -r file line _; do
             printf '%s\t%s\t%s:%s\t%s\n' "$severity" "$rule" "$file" "$line" "$advice"
         done
@@ -294,9 +297,13 @@ code_laravel() {
     # SECURITY_PATHS may hold patterns (packages/*/src): left unquoted so the shell expands them.
     for extra in $SECURITY_PATHS; do src+=("$extra"); done
     for extra in $(package_scan_dirs); do src+=("$extra"); done
+    # A raw call with a bindings argument after the SQL (whereRaw("{$column} like ?", [$value]))
+    # most often builds a column name from code and binds the values: low, not high.
+    local raw='(Raw|DB::(statement|select|insert|update|delete|unprepared))\(\s*("[^"]*\$|[^,)]*\.\s*\$)'
+    local bound='(Raw|DB::(statement|select|insert|update|delete))\(\s*("[^"]*"|'"'"'[^'"'"']*'"'"'|[^,()"'"'"'])*,\s*(\[|\$|array\(|compact\()'
     report < <(
-        scan high sql-raw "Raw SQL built from a variable: pass values as bindings." \
-            '(Raw|DB::(statement|select|insert|update|delete|unprepared))\(\s*("[^"]*\$|[^,)]*\.\s*\$)' "${src[@]}"
+        SCAN_WITHOUT="$bound" scan high sql-raw "Raw SQL built from a variable: pass values as bindings." "$raw" "${src[@]}"
+        SCAN_WITH="$bound" scan low sql-raw "Raw SQL with bindings and a variable in the SQL: column names from code are safe; values must be bound. Mark the line security-ok: if it is." "$raw" "${src[@]}"
         scan high shell-exec "A shell command or eval with a variable: avoid it, or escape every argument." \
             '(^|[^A-Za-z_>:])(eval|exec|shell_exec|system|passthru|proc_open|popen)\([^)]*\$' "${src[@]}"
         scan high unserialize "unserialize on data that may come from outside: use JSON." \

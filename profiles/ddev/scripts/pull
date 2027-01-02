@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# just pull, DDEV profile: git only. just pull front and just pull <env> belong to the project.
+# just pull, DDEV profile: git only. just pull <env> db|files and just pull front run the project's
+# scripts/pull.remote.
 # No remote, or a branch with no upstream: one line, and nothing to do.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -15,5 +16,8 @@ case "${1:-}" in
             exit 0
         fi
         git pull --ff-only ;;
-    *) echo "just pull $* isn't covered by the DDEV profile: add it to scripts/pull." >&2; exit 1 ;;
+    *)
+        source scripts/lib/ddev.sh
+        run_remote pull "$@"
+        echo "just pull $* isn't covered by the DDEV profile: add scripts/pull.remote for it." >&2; exit 1 ;;
 esac

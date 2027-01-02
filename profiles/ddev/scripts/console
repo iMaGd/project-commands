@@ -1,29 +1,53 @@
 #!/usr/bin/env bash
-# just console [part], DDEV profile: an interactive session inside the local app.
-#   (none)  the framework's own console: tinker, wp shell, craft shell
-#   db      the local database's client (MySQL, MariaDB or PostgreSQL)
-#   cache   redis-cli, when the project has a Redis service
+# just console [db | cache | command…], DDEV profile: a session inside the local app.
+#   (none)     the framework's own console: tinker, wp shell, craft shell
+#   db         the local database's client (MySQL, MariaDB or PostgreSQL)
+#   cache      redis-cli, when the project has a Redis service
+#   command…   one command of the framework's command line (artisan, wp, craft), then back. When
+#              input or output isn't a terminal (piped, in a script), it runs without prompts.
+#              The command's exit status is the recipe's.
+# db and cache with more words after them are framework commands too: just console db wipe runs
+# artisan db wipe, just console cache flush runs wp cache flush.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
 require_project
 
-case "${1:-}" in
-    "")
-        case "$(project_type)" in
-            laravel) ddev artisan tinker ;;
-            wordpress) ddev wp shell ;;
-            craftcms) ddev craft shell ;;
-            *) not_covered console ;;
-        esac ;;
-    db)
-        case "$(ddev describe -j 2>/dev/null </dev/null | grep -o '"database_type":"[a-z]*"' | head -1 | cut -d'"' -f4)" in
-            postgres) ddev psql ;;
-            mysql|mariadb) ddev mysql ;;
-            *) echo "This DDEV project has no database service just console db knows." >&2; exit 1 ;;
-        esac ;;
-    cache)
-        has_service redis || { echo "This DDEV project has no redis service." >&2; exit 1; }
-        if [ -f .ddev/commands/redis/redis-cli ]; then ddev redis-cli; else ddev exec -s redis redis-cli; fi ;;
-    *) echo "Unknown part \"$1\": use db or cache, or nothing for the app's console." >&2; exit 1 ;;
+if [ "$#" -eq 0 ]; then
+    case "$(project_type)" in
+        laravel) exec ddev artisan tinker ;;
+        wordpress) exec ddev wp shell ;;
+        craftcms) exec ddev craft shell ;;
+        *) not_covered console ;;
+    esac
+fi
+
+if [ "$#" -eq 1 ] && [ "$1" = db ]; then
+    case "$(ddev describe -j 2>/dev/null </dev/null | grep -o '"database_type":"[a-z]*"' | head -1 | cut -d'"' -f4)" in
+        postgres) exec ddev psql ;;
+        mysql|mariadb) exec ddev mysql ;;
+        *) echo "This DDEV project has no database service just console db knows." >&2; exit 1 ;;
+    esac
+fi
+
+if [ "$#" -eq 1 ] && [ "$1" = cache ]; then
+    has_service redis || { echo "This DDEV project has no redis service." >&2; exit 1; }
+    if [ -f .ddev/commands/redis/redis-cli ]; then exec ddev redis-cli; else exec ddev exec -s redis redis-cli; fi
+fi
+
+# A one-off command. ddev exec, not ddev artisan: DDEV's own commands turn every failure into exit
+# status 1. Each word is quoted, since ddev exec joins them into one shell line. Without a terminal
+# on both ends it must not wait for an answer.
+interactive=1
+[ -t 0 ] && [ -t 1 ] || interactive=""
+case "$(project_type)" in
+    laravel) tool=(php artisan); [ -n "$interactive" ] || tool+=(--no-interaction) ;;
+    wordpress) tool=(wp) ;;
+    craftcms) tool=(php craft); [ -n "$interactive" ] || set -- "$@" --interactive=0 ;;
+    *) not_covered console ;;
 esac
+line=$(printf '%q ' "${tool[@]}" "$@")
+# DDEV's "Failed to execute command" line repeats the command: the command's own output says why.
+set +e
+{ ddev exec "$line" 2>&1 1>&3 3>&- | grep -v 'Failed to execute command' >&2; status=${PIPESTATUS[0]}; } 3>&1
+exit "$status"

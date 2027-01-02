@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
-# just clear [part], DDEV profile. Local caches only; just clear <env> belongs to the project.
+# just clear [part], DDEV profile. Local caches only; just clear <env> [part] runs the project's
+# scripts/clear.remote.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/ddev.sh
-require_project
-run_hook clear before "$@"
 
+# An environment goes to the project's scripts/clear.remote; the profile covers local caches only.
 case "${1:-}" in
     stage|preprod|prod|production|staging)
-        echo "just clear $1 reaches an environment: the DDEV profile covers local caches only." >&2; exit 1 ;;
+        run_remote clear "$@"
+        echo "just clear $1 reaches an environment: the DDEV profile covers local caches only. Add scripts/clear.remote for it." >&2; exit 1 ;;
 esac
+
+require_project
+run_hook clear before "$@"
 
 if [ "$(project_type)" = "craftcms" ]; then
     case "${1:-}" in
